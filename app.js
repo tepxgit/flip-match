@@ -674,7 +674,10 @@ const sfx = (() => {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume().then(musicUpdate).catch(() => {}); else musicUpdate(); return true; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
+    // iOS: play even when the ringer/silent switch is on (Safari 16.4+)
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* ignore */ }
     ctx = new AC();
+    ctx.onstatechange = () => musicUpdate();
     master = ctx.createGain(); master.gain.value = 0.7; master.connect(ctx.destination);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
@@ -914,7 +917,11 @@ const sfx = (() => {
 })();
 
 // Browsers only allow audio after a tap — unlock on the first one.
-['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { if (!sfx.muted) sfx.unlock(); }, { capture: true, passive: true }));
+// On touch screens the unlock only counts on finger-up (touchend/click), so listen to all of them.
+['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'].forEach((ev) =>
+  document.addEventListener(ev, () => { if (!sfx.muted) sfx.unlock(); }, { capture: true, passive: true }));
+// iOS pauses audio when the app goes to the background; pick it back up when we return.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !sfx.muted) sfx.unlock(); });
 
 function renderMusicBtn() {
   const b = $('#music-btn');
