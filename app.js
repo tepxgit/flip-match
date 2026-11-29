@@ -11,7 +11,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v13';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v15';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HISTORY_MAX = 30;
@@ -29,6 +29,8 @@ const defaultConfig = () => ({
   pin: '',
   showNumbers: false,
   fullscreenOnStart: true,
+  turnLimit: 0,
+  showClock: true,
   bokyaStay: false,
 });
 
@@ -155,6 +157,8 @@ function renderSetup() {
   $('#pin').value = cfg.pin || '';
   $('#show-numbers').checked = !!cfg.showNumbers;
   $('#fs-on-start').checked = cfg.fullscreenOnStart !== false;
+  $('#turn-limit').value = String(cfg.turnLimit || 0);
+  $('#show-clock').checked = cfg.showClock !== false;
   $('#bokya-stay').checked = !!cfg.bokyaStay;
   renderEmptyNotes();
   updateSummary();
@@ -195,7 +199,9 @@ function readSetup() {
   const showNumbers = $('#show-numbers').checked;
   const bokyaStay = $('#bokya-stay').checked;
   const fullscreenOnStart = $('#fs-on-start').checked;
-  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay, fullscreenOnStart }, errors: [...new Set(errors)] };
+  const turnLimit = Number($('#turn-limit').value) || 0;
+  const showClock = $('#show-clock').checked;
+  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay, fullscreenOnStart, turnLimit, showClock }, errors: [...new Set(errors)] };
 }
 
 function updateSummary() {
@@ -241,6 +247,8 @@ function startGame() {
     state.turn = { flipped: [], outcome: null };
     state.history = [];
     state.phase = 'playing';
+    state.clock = { start: null, paused: 0, pausedAt: null, end: null };
+    resetTurnTimer();
     save();
     renderBoard(true);
     show('game');
@@ -354,6 +362,8 @@ function onCardTap(i) {
   if (!c || c.won || c.revealed || state.turn.flipped.includes(i)) return;
 
   state.turn.flipped.push(i);
+  if (!state.clock) state.clock = { start: null, paused: 0, pausedAt: null, end: null };
+  if (!state.clock.start) state.clock.start = Date.now();   // game clock starts at the first flip
   if (state.turn.flipped.length === 3) sfx.tensionStop();
   sfx.flip();
   if (navigator.vibrate) navigator.vibrate(15);
@@ -393,6 +403,7 @@ function resolve(outcome) {
   setTimeout(() => {
     busy = false;
     if (outcome.kind === 'win') (outcome.type === 'jackpot' ? sfx.jackpot : sfx.win)();
+    else if (outcome.timeout) sfx.buzzer();
     else if (outcome.bokya) sfx.bokya();
     else if (outcome.nearJackpot) sfx.sadTrombone();
     else sfx.miss();
@@ -406,7 +417,8 @@ function presentOutcome() {
   document.querySelectorAll('.card.flash').forEach((el) => el.classList.remove('flash'));
 
   if (o.kind === 'miss') {
-    setStatus(o.bokya ? '🪨 Bokya pair! No prize — next player'
+    setStatus(o.timeout ? "⏰ Time's up — next player"
+      : o.bokya ? '🪨 Bokya pair! No prize — next player'
       : o.nearJackpot ? 'So close! No jackpot — next player' : 'No match — next player', 'bad');
     busy = true;
     clearTimeout(missTimer);
@@ -461,8 +473,9 @@ function endTurn() {
 function nextPlayer() {
   state.player++;
   state.turn = { flipped: [], outcome: null };
+  resetTurnTimer();
   const prizesLeft = state.cards.some((c) => isPrizeLike(c) && !c.won);
-  if (!prizesLeft) state.phase = 'over';
+  if (!prizesLeft) { state.phase = 'over'; finishRound(true); }
   save();
   renderBoard();
   defaultStatus();
@@ -474,6 +487,7 @@ function showGameOver() {
   modal(`
     <div class="emoji">🎅</div>
     <h2>All prizes won!</h2>
+    ${roundSummaryHTML(state.rounds?.[state.rounds.length - 1])}
     <p>The board is cleared. Open the host menu to see the winners list or start a new board.</p>
     <button class="btn primary" data-act="host">Host menu</button>`, '', {
     host: () => { closeModal(); openHostMenu(); },
@@ -508,9 +522,10 @@ function openHostMenu() {
     const canUndo = state.history.length > 0;
     modal(`
       <h2>Host menu</h2>
-      <p>Player #${state.player} · ${state.winners.length} winner(s) recorded</p>
+      <p>Player #${state.player} · ${state.winners.length} winner(s) recorded<br>Game time ${fmtClock(clockMs())} · ${state.player - 1} turns${state.player > 1 ? ` · ${(clockMs() / 1000 / (state.player - 1)).toFixed(1)}s per turn` : ''}</p>
       <div class="menu-list">
-        <button class="btn" data-act="winners">Winners &amp; payouts</button>
+        <button class="btn" data-act="winners">Winners, payouts &amp; round times</button>
+        <button class="btn" data-act="pause" ${state.clock?.start && !state.clock?.end ? '' : 'disabled'}>${state.clock?.pausedAt ? '▶ Resume game clock' : '⏸ Pause game clock'}</button>
         <button class="btn" data-act="undo" ${canUndo ? '' : 'disabled'}>Undo last turn</button>
         <button class="btn" data-act="reveal">Peek at board (host only)</button>
         <button class="btn danger" data-act="new">End game / new board</button>
@@ -518,6 +533,7 @@ function openHostMenu() {
       </div>`, '', {
       winners: () => { closeModal(); renderWinners(); show('winners'); },
       undo: () => { closeModal(); undo(); },
+      pause: () => { toggleClockPause(); closeModal(); openHostMenu(); },
       reveal: () => { closeModal(); peek(); },
       new: () => confirmNewBoard(),
       close: () => { closeModal(); resumeGame(); },
@@ -541,6 +557,7 @@ function confirmNewBoard() {
     yes: () => {
       closeModal();
       clearTimeout(missTimer); busy = false;
+      if (state.phase === 'playing') finishRound(false);
       state.phase = 'setup';
       state.turn = { flipped: [], outcome: null };
       save();
@@ -556,8 +573,11 @@ function undo() {
   const prev = state.history.pop();
   if (!prev) return;
   clearTimeout(missTimer); busy = false;
+  if (state.phase === 'over' && state.rounds?.length) state.rounds.pop();   // un-finish the round
   Object.assign(state, prev);
   state.turn = { flipped: [], outcome: null };
+  if (state.phase === 'playing' && state.clock) state.clock.end = null;
+  resetTurnTimer();
   save();
   renderBoard();
   defaultStatus();
@@ -581,7 +601,15 @@ function peek() {
 
 /* ---------------- winners screen ---------------- */
 
+function renderRounds() {
+  const r = state.rounds || [];
+  $('#round-list').innerHTML = r.length
+    ? [...r].reverse().map((x) => `<div class="round-row">${roundSummaryHTML(x, true)}</div>`).join('')
+    : '<p class="empty-note">No rounds yet. Each round is saved here when it ends.</p>';
+}
+
 function renderWinners() {
+  renderRounds();
   const w = state.winners;
   const owed = w.filter((x) => !x.paid).reduce((s, x) => s + x.amount, 0);
   const paid = w.filter((x) => x.paid).reduce((s, x) => s + x.amount, 0);
@@ -930,6 +958,15 @@ const sfx = (() => {
       [1046.5, 1318.5, 1568, 2093].forEach((f, i) => bell(f, t + 1.0 + i * 0.1, 1.5, 0.15));
       [1046.5, 1318.5, 1568, 2093, 1568, 2093].forEach((f, i) => bell(f, t + 2.0 + i * 0.08, 1.2, 0.1));
     },
+    tick(urgent) {
+      if (!ready()) return; const t = ctx.currentTime;
+      tone(urgent ? 1400 : 1000, t, 0.06, { type: 'square', vol: urgent ? 0.06 : 0.04 });
+    },
+    buzzer() {
+      if (!ready()) return; const t = ctx.currentTime;
+      duck(1.5);
+      tone(140, t, 0.6, { type: 'sawtooth', vol: 0.12 }); tone(147, t, 0.6, { type: 'square', vol: 0.06 });
+    },
     sadTrombone() {
       if (!ready()) return; const t = ctx.currentTime;
       duck(2.8);
@@ -983,6 +1020,84 @@ function renderSoundBtn() {
   }
   box.innerHTML = html;
 })();
+
+/* ---------------- game clock & turn timer ---------------- */
+
+const fmtClock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+function clockMs() {
+  const c = state.clock;
+  if (!c || !c.start) return 0;
+  const stop = c.end || c.pausedAt || Date.now();
+  return stop - c.start - (c.paused || 0);
+}
+function toggleClockPause() {
+  const c = state.clock;
+  if (!c || !c.start || c.end) return;
+  if (c.pausedAt) { c.paused += Date.now() - c.pausedAt; c.pausedAt = null; }
+  else c.pausedAt = Date.now();
+  save();
+}
+function finishRound(finished) {
+  const c = state.clock;
+  if (!c || !c.start) return;                    // never started — nothing to record
+  if (c.pausedAt) { c.paused += Date.now() - c.pausedAt; c.pausedAt = null; }
+  c.end = Date.now();
+  const cfg = state.config, turns = state.player - 1;
+  const ms = clockMs();
+  state.rounds = state.rounds || [];
+  state.rounds.push({
+    at: new Date().toISOString(), finished, ms, turns,
+    secPerTurn: turns ? ms / 1000 / turns : 0,
+    wins: state.cards.length ? state.winners.filter((w) => new Date(w.time).getTime() >= c.start).length : 0,
+    cards: state.cards.length,
+    pairs: cfg.prizes.reduce((s, p) => s + p.pairs, 0),
+    jackpots: cfg.jackpots.reduce((s, j) => s + j.count, 0),
+    bokya: cfg.bokya, numbers: !!cfg.showNumbers, bokyaStay: !!cfg.bokyaStay, turnLimit: cfg.turnLimit || 0,
+  });
+  if (state.rounds.length > 50) state.rounds.shift();
+}
+function roundSummaryHTML(r, withDate) {
+  if (!r) return '';
+  const d = new Date(r.at);
+  return `<div class="big">⏱ ${fmtClock(r.ms)} · ${r.turns} turns · ${r.secPerTurn.toFixed(1)}s/turn</div>
+    <div class="meta">${withDate ? `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ` : ''}${r.finished ? 'finished' : 'ended early'} · ${r.wins} win(s) · ${r.cards} cards (${r.pairs} pairs, ${r.jackpots} jackpots, ${r.bokya} Bokya) · numbers ${r.numbers ? 'on' : 'off'} · Bokya ${r.bokyaStay ? 'stay up' : 'flip back'} · turn timer ${r.turnLimit ? r.turnLimit + 's' : 'off'}</div>`;
+}
+
+let turnLeft = 0, lastTickSec = null, lastFrame = Date.now();
+function resetTurnTimer() { turnLeft = (state.config?.turnLimit || 0) * 1000; lastTickSec = null; }
+function turnTimerRunning() {
+  return state.phase === 'playing' && (state.config?.turnLimit || 0) > 0 && !$('#game').hidden &&
+    !state.turn.outcome && !busy && $('#modal').hidden;
+}
+setInterval(() => {
+  const now = Date.now(), dt = now - lastFrame; lastFrame = now;
+  // game clock
+  const clk = $('#game-clock');
+  clk.hidden = state.config?.showClock === false;
+  clk.textContent = `${state.clock?.pausedAt ? '⏸' : '⏱'} ${fmtClock(clockMs())}`;
+  clk.classList.toggle('paused', !!state.clock?.pausedAt);
+  // turn timer
+  const limit = (state.config?.turnLimit || 0) * 1000;
+  const box = $('#turn-timer');
+  box.hidden = !(limit > 0 && state.phase === 'playing');
+  if (box.hidden) return;
+  if (turnTimerRunning() && !state.clock?.pausedAt) {
+    turnLeft = Math.max(0, turnLeft - Math.min(dt, 500));
+    const sec = Math.ceil(turnLeft / 1000);
+    if (sec <= 5 && sec > 0 && sec !== lastTickSec) { sfx.tick(sec <= 3); lastTickSec = sec; }
+    if (turnLeft <= 0) {
+      sfx.tensionStop();
+      document.querySelectorAll('.card.flash').forEach((el) => el.classList.remove('flash'));
+      resolve({ kind: 'miss', timeout: true });
+    }
+  }
+  const frac = limit ? turnLeft / limit : 0;
+  $('#tt-bar').style.width = (frac * 100).toFixed(1) + '%';
+  $('#tt-num').textContent = `⏳ ${Math.ceil(turnLeft / 1000)}s`;
+  box.classList.toggle('warn', frac <= 0.5 && frac > 0.25);
+  box.classList.toggle('danger', frac <= 0.25);
+}, 100);
 
 /* ---------------- toast ---------------- */
 
@@ -1054,6 +1169,12 @@ $('#music-btn').addEventListener('click', () => { sfx.setMusic(!sfx.musicOn); re
 renderMusicBtn();
 sfx.setMusicWanted(!$('#game').hidden);
 $('#clear-winners').addEventListener('click', clearWinners);
+$('#clear-rounds').addEventListener('click', () => {
+  modal(`<h2>Clear round history?</h2><p>Deletes all saved round times.</p>
+    <button class="btn danger" data-act="yes">Clear</button><button class="btn ghost" data-act="no">Cancel</button>`, '', {
+    yes: () => { state.rounds = []; save(); closeModal(); renderRounds(); }, no: closeModal,
+  });
+});
 window.addEventListener('resize', layoutBoard);
 document.querySelectorAll('.fs-toggle').forEach((b) => b.addEventListener('click', () => fullscreen.toggle()));
 ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => {
@@ -1067,6 +1188,7 @@ document.documentElement.classList.toggle('no-fullscreen', fullscreen.standalone
 window.addEventListener('orientationchange', () => setTimeout(layoutBoard, 200));
 
 // boot
+resetTurnTimer();
 $('#version').textContent = `Flip Match ${APP_VERSION}`;
 renderSetup();
 if (state.phase === 'setup' || !state.cards.length) {

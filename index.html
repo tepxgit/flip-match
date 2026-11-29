@@ -65,6 +65,26 @@
         </label>
       </div>
 
+      <div class="panel" id="turn-timer-panel">
+        <h2>Timers <small>both optional</small></h2>
+        <label class="check-field">
+          <input type="checkbox" id="show-clock" checked>
+          <span><b>Show game clock</b><br><small>Shows how long the game has been running, starting at the first flip. Host can pause it from the host menu.</small></span>
+        </label>
+        <label class="field" style="margin-top:12px">
+          <span>Turn timer — when it runs out, that player's turn is over (counts as a miss)</span>
+          <select id="turn-limit">
+            <option value="0">Off</option>
+            <option value="10">10 seconds</option>
+            <option value="15">15 seconds</option>
+            <option value="20">20 seconds</option>
+            <option value="30">30 seconds</option>
+            <option value="45">45 seconds</option>
+            <option value="60">60 seconds</option>
+          </select>
+        </label>
+      </div>
+
       <div class="panel fs-only">
         <h2>Display</h2>
         <label class="check-field">
@@ -98,8 +118,12 @@
       <div class="turn">
         <span class="turn-label">Player</span>
         <span class="turn-num" id="player-num">#1</span>
+        <span class="clock" id="game-clock" title="Game time">⏱ 0:00</span>
       </div>
-      <div class="status" id="status">Tap 2 cards</div>
+      <div class="status-wrap">
+        <div class="status" id="status">Tap 2 cards</div>
+        <div class="turn-timer" id="turn-timer" hidden><div class="tt-bar" id="tt-bar"></div><span class="tt-num" id="tt-num"></span></div>
+      </div>
       <div class="top-actions">
         <button type="button" class="btn small ghost" id="music-btn" aria-label="Music">🎵</button>
         <button type="button" class="btn small ghost" id="sound-btn" aria-label="Sound">🔊</button>
@@ -126,6 +150,12 @@
         <button type="button" class="btn ghost" id="export-csv">Export CSV</button>
         <button type="button" class="btn ghost danger" id="clear-winners">Clear list</button>
       </div>
+
+      <div class="panel-head rounds-head">
+        <h2>Round history <small>for timing baselines</small></h2>
+        <button type="button" class="btn small ghost danger" id="clear-rounds">Clear</button>
+      </div>
+      <div class="win-list" id="round-list"></div>
     </div>
   </section>
 
