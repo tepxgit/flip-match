@@ -18,6 +18,10 @@ Memory-match prize game for a line of players on one phone or tablet. Pure HTML/
 - **Winners list:** edit names, tick **Paid**, export CSV. Kept across games until you clear it.
 - Everything is saved on the device, so refreshing or closing the browser doesn't lose the game.
 
+## Full screen
+- ⛶ button in the game's top bar toggles full screen. Setup option "Go full screen when the game starts" (on by default).
+- iPhone Safari doesn't allow web pages to go full screen: use Add to Home Screen instead (the installed app is already full screen, so the button is hidden there).
+
 ## Sound
 - Background music (Jingle Bells and We Wish You a Merry Christmas, public domain) loops while the board is on screen. 🎵 turns it on/off.
 - Sound effects for flips, matches, misses, and a drumroll when a jackpot is one card away. 🔊 mutes everything.

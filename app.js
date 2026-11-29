@@ -27,6 +27,7 @@ const defaultConfig = () => ({
   bokya: 4,
   pin: '',
   showNumbers: false,
+  fullscreenOnStart: true,
   bokyaStay: false,
 });
 
@@ -152,6 +153,7 @@ function renderSetup() {
   $('#bokya').value = cfg.bokya;
   $('#pin').value = cfg.pin || '';
   $('#show-numbers').checked = !!cfg.showNumbers;
+  $('#fs-on-start').checked = cfg.fullscreenOnStart !== false;
   $('#bokya-stay').checked = !!cfg.bokyaStay;
   renderEmptyNotes();
   updateSummary();
@@ -191,7 +193,8 @@ function readSetup() {
 
   const showNumbers = $('#show-numbers').checked;
   const bokyaStay = $('#bokya-stay').checked;
-  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay }, errors: [...new Set(errors)] };
+  const fullscreenOnStart = $('#fs-on-start').checked;
+  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay, fullscreenOnStart }, errors: [...new Set(errors)] };
 }
 
 function updateSummary() {
@@ -230,6 +233,7 @@ function startGame() {
   $('#setup-error').textContent = '';
 
   const begin = () => {
+    if (cfg.fullscreenOnStart) fullscreen.enter();   // still inside the tap, so the browser allows it
     state.config = cfg;
     state.cards = buildDeck(cfg);
     state.player = 1;
@@ -979,6 +983,34 @@ function renderSoundBtn() {
   box.innerHTML = html;
 })();
 
+/* ---------------- full screen ---------------- */
+
+const fullscreen = (() => {
+  const el = document.documentElement;
+  const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true;
+  const canRequest = !!(el.requestFullscreen || el.webkitRequestFullscreen);
+  const api = {
+    supported: canRequest && !standalone,
+    active: () => !!(document.fullscreenElement || document.webkitFullscreenElement),
+    enter() {
+      if (!api.supported || api.active()) return;
+      try {
+        const r = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen();
+        if (r && r.catch) r.catch(() => {});
+      } catch { /* not allowed right now */ }
+    },
+    exit() {
+      if (!api.active()) return;
+      try {
+        const r = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+        if (r && r.catch) r.catch(() => {});
+      } catch { /* ignore */ }
+    },
+    toggle() { api.active() ? api.exit() : api.enter(); },
+  };
+  return api;
+})();
+
 /* ---------------- wire up ---------------- */
 
 $('#add-prize').addEventListener('click', () => { $('#prize-rows').appendChild(cfgRow('prize')); renderEmptyNotes(); updateSummary(); });
@@ -1004,6 +1036,14 @@ renderMusicBtn();
 sfx.setMusicWanted(!$('#game').hidden);
 $('#clear-winners').addEventListener('click', clearWinners);
 window.addEventListener('resize', layoutBoard);
+$('#fs-btn').addEventListener('click', () => fullscreen.toggle());
+['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => {
+  document.documentElement.classList.toggle('is-fullscreen', fullscreen.active());
+  $('#fs-btn').setAttribute('aria-label', fullscreen.active() ? 'Exit full screen' : 'Full screen');
+  setTimeout(layoutBoard, 150);
+}));
+// Hide full screen controls where they can't work (iPhone Safari) or aren't needed (installed app).
+document.documentElement.classList.toggle('no-fullscreen', !fullscreen.supported);
 window.addEventListener('orientationchange', () => setTimeout(layoutBoard, 200));
 
 // boot
