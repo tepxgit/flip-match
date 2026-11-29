@@ -11,6 +11,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
+const APP_VERSION = 'v13';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HISTORY_MAX = 30;
@@ -983,6 +984,16 @@ function renderSoundBtn() {
   box.innerHTML = html;
 })();
 
+/* ---------------- toast ---------------- */
+
+let toastTimer = null;
+function toast(msg) {
+  let t = $('#toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 6000);
+}
+
 /* ---------------- full screen ---------------- */
 
 const fullscreen = (() => {
@@ -991,13 +1002,21 @@ const fullscreen = (() => {
   const canRequest = !!(el.requestFullscreen || el.webkitRequestFullscreen);
   const api = {
     supported: canRequest && !standalone,
+    canRequest, standalone,
     active: () => !!(document.fullscreenElement || document.webkitFullscreenElement),
-    enter() {
-      if (!api.supported || api.active()) return;
+    enter(explain = false) {
+      if (api.active()) return;
+      if (!api.supported) { if (explain) api.explain(); return; }
+      const fail = (err) => { if (explain) toast(`Full screen was blocked by the browser${err && err.message ? ': ' + err.message : ''}. Try the button again, or press F11 (Windows) / Ctrl+Cmd+F (Mac).`); };
       try {
         const r = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen();
-        if (r && r.catch) r.catch(() => {});
-      } catch { /* not allowed right now */ }
+        if (r && r.catch) r.catch(fail);
+      } catch (err) { fail(err); }
+    },
+    explain() {
+      toast(api.standalone
+        ? 'The installed app is already full screen.'
+        : 'This browser doesn\'t allow web pages to go full screen (iPhone Safari). Use Share → Add to Home Screen, then open it from the home screen.');
     },
     exit() {
       if (!api.active()) return;
@@ -1006,7 +1025,7 @@ const fullscreen = (() => {
         if (r && r.catch) r.catch(() => {});
       } catch { /* ignore */ }
     },
-    toggle() { api.active() ? api.exit() : api.enter(); },
+    toggle() { api.active() ? api.exit() : api.enter(true); },
   };
   return api;
 })();
@@ -1036,17 +1055,19 @@ renderMusicBtn();
 sfx.setMusicWanted(!$('#game').hidden);
 $('#clear-winners').addEventListener('click', clearWinners);
 window.addEventListener('resize', layoutBoard);
-$('#fs-btn').addEventListener('click', () => fullscreen.toggle());
+document.querySelectorAll('.fs-toggle').forEach((b) => b.addEventListener('click', () => fullscreen.toggle()));
 ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => {
   document.documentElement.classList.toggle('is-fullscreen', fullscreen.active());
-  $('#fs-btn').setAttribute('aria-label', fullscreen.active() ? 'Exit full screen' : 'Full screen');
+  document.querySelectorAll('.fs-toggle').forEach((b) => b.setAttribute('aria-label', fullscreen.active() ? 'Exit full screen' : 'Full screen'));
   setTimeout(layoutBoard, 150);
 }));
-// Hide full screen controls where they can't work (iPhone Safari) or aren't needed (installed app).
-document.documentElement.classList.toggle('no-fullscreen', !fullscreen.supported);
+// Installed app is already full screen: hide the controls there. Elsewhere keep them visible
+// (if the browser can't do it, the button explains why instead of silently doing nothing).
+document.documentElement.classList.toggle('no-fullscreen', fullscreen.standalone);
 window.addEventListener('orientationchange', () => setTimeout(layoutBoard, 200));
 
 // boot
+$('#version').textContent = `Flip Match ${APP_VERSION}`;
 renderSetup();
 if (state.phase === 'setup' || !state.cards.length) {
   state.phase = 'setup';
@@ -1061,5 +1082,13 @@ if (state.phase === 'setup' || !state.cards.length) {
 }
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // When a new version takes over, reload once so this device runs it right away
+  // (the game state is saved, so a reload doesn't lose anything).
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true; location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
 }

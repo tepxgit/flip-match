@@ -51,6 +51,6 @@ Open the link, then:
 It then opens full-screen and works without internet.
 
 ## Updating
-After changing any file, bump `VERSION` in `sw.js` (e.g. `flipmatch-v2`) so installed copies pick up the change.
+After changing any file, bump `VERSION` in `sw.js` and `APP_VERSION` in `app.js` (same number). Open devices switch to the new version automatically; the number shows at the bottom of the setup screen.
 
 > Note: the winners list lives only on that one device. Export the CSV regularly as a backup.
