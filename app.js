@@ -1,0 +1,698 @@
+'use strict';
+
+/* =========================================================
+   Flip Match — memory match prize game
+   Rules:
+   - Minor prize: flip 2 cards of the same amount → win.
+   - Jackpot: flip 2 cards of the same jackpot → get a 3rd flip;
+     3rd card also that jackpot → win.
+   - Bokya: decoy cards. They never win; a Bokya pair is just a miss.
+   - Anything else → miss, cards flip back, next player.
+   - Won cards stay face-up and out of play.
+   ========================================================= */
+
+const STORE_KEY = 'flipmatch.v1';
+const MISS_DELAY = 2000;      // ms cards stay visible after a miss
+const HISTORY_MAX = 30;
+
+const $ = (sel) => document.querySelector(sel);
+const fmt = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------------- state ---------------- */
+
+const defaultConfig = () => ({
+  prizes: [{ amount: 20, pairs: 4 }, { amount: 50, pairs: 2 }, { amount: 100, pairs: 1 }],
+  jackpots: [{ amount: 1000, count: 1 }],
+  bokya: 4,
+  pin: '',
+  showNumbers: false,
+});
+
+let state = load() || {
+  phase: 'setup',          // setup | playing | over
+  config: defaultConfig(),
+  cards: [],               // {type, amount, won}
+  player: 1,
+  turn: { flipped: [], outcome: null },   // outcome: null | {kind, ...}
+  winners: [],             // {id, name, type, amount, time, paid}
+  history: [],
+};
+
+let busy = false;          // blocks taps during animations / delays
+let missTimer = null;
+
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* storage full/blocked */ }
+}
+
+/* ---------------- helpers ---------------- */
+
+// Match key: every prize pair / jackpot set is unique (own picture).
+const keyOf = (c) => (c.type === 'bokya' ? 'bokya' : c.set != null ? `set:${c.set}` : `${c.type}:${c.amount}`);
+const groupOf = (c) => `${c.type}:${c.amount}`;   // for the "left" chips
+const PRIZE_ICONS = ['🎅', '⛄', '🦌', '🔔', '🧦', '🍪', '🎀', '🕯️', '🧸', '🍭', '🎄', '🛷', '🧤', '🥛', '🎶', '🍬', '🎺', '🤶', '🧣', '🥧', '🍫', '🎻', '🪅', '🏠'];
+const JACKPOT_ICONS = ['⭐', '👑', '💎', '🏆', '🌟', '💰', '🎖️', '🔮'];
+const isPrizeLike = (c) => c.type === 'prize' || c.type === 'jackpot';
+
+function secureRandomInt(max) {
+  // unbiased integer in [0, max)
+  const buf = new Uint32Array(1);
+  const limit = Math.floor(0x100000000 / max) * max;
+  let x;
+  do { crypto.getRandomValues(buf); x = buf[0]; } while (x >= limit);
+  return x % max;
+}
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = secureRandomInt(i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function buildDeck(cfg) {
+  const deck = [];
+  let set = 0;
+  // Give every pair / jackpot set its own picture. If we run out, add a number (🎅2).
+  const iconPicker = (list) => {
+    const pool = shuffle([...list]); let n = 0;
+    return () => { const ic = pool[n % pool.length]; const round = Math.floor(n / pool.length); n++; return round ? ic + (round + 1) : ic; };
+  };
+  const prizeIcon = iconPicker(PRIZE_ICONS), jpIcon = iconPicker(JACKPOT_ICONS);
+  cfg.prizes.forEach((p) => {
+    for (let k = 0; k < p.pairs; k++) {
+      const icon = prizeIcon(); set++;
+      for (let i = 0; i < 2; i++) deck.push({ type: 'prize', amount: p.amount, set, icon, won: false });
+    }
+  });
+  cfg.jackpots.forEach((j) => {
+    for (let k = 0; k < j.count; k++) {
+      const icon = jpIcon(); set++;
+      for (let i = 0; i < 3; i++) deck.push({ type: 'jackpot', amount: j.amount, set, icon, won: false });
+    }
+  });
+  for (let i = 0; i < cfg.bokya; i++) deck.push({ type: 'bokya', amount: 0, won: false });
+  return shuffle(deck);
+}
+
+function snapshot() {
+  return JSON.parse(JSON.stringify({ cards: state.cards, player: state.player, winners: state.winners, phase: state.phase }));
+}
+function pushHistory() {
+  state.history.push(snapshot());
+  if (state.history.length > HISTORY_MAX) state.history.shift();
+}
+
+function show(id) {
+  ['setup', 'game', 'winners'].forEach((s) => { $('#' + s).hidden = s !== id; });
+  if (id === 'game') { layoutBoard(); requestWakeLock(); }
+}
+
+/* ---------------- setup screen ---------------- */
+
+function cfgRow(kind, a, b) {
+  const row = document.createElement('div');
+  row.className = 'cfg-row';
+  row.dataset.kind = kind;
+  row.innerHTML = `
+    <input type="number" class="a" min="0" step="any" inputmode="decimal" placeholder="Amount" value="${a ?? ''}">
+    <input type="number" class="b" min="1" step="1" inputmode="numeric" placeholder="${kind === 'prize' ? 'Pairs' : 'Count'}" value="${b ?? ''}">
+    <button type="button" class="btn ghost rm" aria-label="Remove">✕</button>
+    <div class="row-sub"></div>`;
+  row.querySelector('.rm').addEventListener('click', () => { row.remove(); renderEmptyNotes(); updateSummary(); });
+  row.addEventListener('input', updateSummary);
+  return row;
+}
+
+function renderEmptyNotes() {
+  [['#prize-rows', 'No minor prizes.'], ['#jackpot-rows', 'No jackpots.']].forEach(([sel, msg]) => {
+    const box = $(sel);
+    const note = box.querySelector('.empty-note');
+    const hasRows = box.querySelector('.cfg-row');
+    if (!hasRows && !note) box.insertAdjacentHTML('beforeend', `<p class="empty-note">${msg}</p>`);
+    if (hasRows && note) note.remove();
+  });
+}
+
+function renderSetup() {
+  const cfg = state.config || defaultConfig();
+  const pr = $('#prize-rows'), jr = $('#jackpot-rows');
+  pr.innerHTML = ''; jr.innerHTML = '';
+  cfg.prizes.forEach((p) => pr.appendChild(cfgRow('prize', p.amount, p.pairs)));
+  cfg.jackpots.forEach((j) => jr.appendChild(cfgRow('jackpot', j.amount, j.count)));
+  $('#bokya').value = cfg.bokya;
+  $('#pin').value = cfg.pin || '';
+  $('#show-numbers').checked = !!cfg.showNumbers;
+  renderEmptyNotes();
+  updateSummary();
+}
+
+function readSetup() {
+  const errors = [];
+  const read = (kind) => [...document.querySelectorAll(`.cfg-row[data-kind="${kind}"]`)].map((r) => {
+    const a = r.querySelector('.a').value.trim();
+    const b = r.querySelector('.b').value.trim();
+    return { a, b };
+  }).filter((x) => x.a !== '' || x.b !== '');
+
+  const prizes = read('prize').map(({ a, b }) => {
+    const amount = Number(a), pairs = Number(b);
+    if (!(amount > 0)) errors.push('Every minor prize needs an amount above 0.');
+    if (!Number.isInteger(pairs) || pairs < 1) errors.push('Pairs must be a whole number of 1 or more.');
+    return { amount, pairs };
+  });
+  const jackpots = read('jackpot').map(({ a, b }) => {
+    const amount = Number(a), count = Number(b);
+    if (!(amount > 0)) errors.push('Every jackpot needs an amount above 0.');
+    if (!Number.isInteger(count) || count < 1) errors.push('Jackpot count must be a whole number of 1 or more.');
+    return { amount, count };
+  });
+  const bokyaRaw = $('#bokya').value.trim();
+  const bokya = bokyaRaw === '' ? 0 : Number(bokyaRaw);
+  if (!Number.isInteger(bokya) || bokya < 0) errors.push('Bokya must be a whole number (0 or more).');
+
+  const dupe = (list) => new Set(list.map((x) => x.amount)).size !== list.length;
+  if (dupe(prizes)) errors.push('Two minor-prize rows have the same amount — combine them into one row.');
+  if (dupe(jackpots)) errors.push('Two jackpot rows have the same amount — combine them into one row.');
+  if (!prizes.length && !jackpots.length) errors.push('Add at least one minor prize or jackpot.');
+
+  const pin = $('#pin').value.trim();
+  if (pin && !/^\d{1,8}$/.test(pin)) errors.push('PIN must be numbers only.');
+
+  const showNumbers = $('#show-numbers').checked;
+  return { cfg: { prizes, jackpots, bokya, pin, showNumbers }, errors: [...new Set(errors)] };
+}
+
+function updateSummary() {
+  const { cfg } = readSetup();
+  const prizeCards = cfg.prizes.reduce((s, p) => s + (p.pairs > 0 ? p.pairs * 2 : 0), 0);
+  const jpCards = cfg.jackpots.reduce((s, j) => s + (j.count > 0 ? j.count * 3 : 0), 0);
+  const bokya = cfg.bokya > 0 ? cfg.bokya : 0;
+  const total = prizeCards + jpCards + bokya;
+  const minorTotal = cfg.prizes.reduce((s, p) => s + (p.amount * p.pairs || 0), 0);
+  const jpTotal = cfg.jackpots.reduce((s, j) => s + (j.amount * j.count || 0), 0);
+  const payout = minorTotal + jpTotal;
+
+  // per-row subtotal: amount × count
+  document.querySelectorAll('.cfg-row').forEach((row) => {
+    const a = Number(row.querySelector('.a').value), b = Number(row.querySelector('.b').value);
+    const unit = row.dataset.kind === 'prize' ? 'pair' : 'jackpot';
+    row.querySelector('.row-sub').textContent =
+      a > 0 && b > 0 ? `${fmt(a)} × ${b} ${unit}${b === 1 ? '' : 's'} = ${fmt(a * b)}` : '';
+  });
+  const mt = $('#minor-total'), jt = $('#jackpot-total');
+  if (mt) mt.textContent = fmt(minorTotal);
+  if (jt) jt.textContent = fmt(jpTotal);
+
+  $('#summary').innerHTML = `
+    <div class="pay-grid">
+      <div class="pay"><div class="l">Minor prizes</div><div class="v">${fmt(minorTotal)}</div></div>
+      <div class="pay jp"><div class="l">Jackpots</div><div class="v">${fmt(jpTotal)}</div></div>
+      <div class="pay grand"><div class="l">Total prize amount</div><div class="v">${fmt(payout)}</div></div>
+    </div>
+    <div class="cards-line">Total cards: <b>${total}</b> &nbsp;·&nbsp; prize ${prizeCards} · jackpot ${jpCards} · bokya ${bokya}</div>`;
+}
+
+function startGame() {
+  const { cfg, errors } = readSetup();
+  if (errors.length) { $('#setup-error').textContent = errors[0]; return; }
+  $('#setup-error').textContent = '';
+
+  const begin = () => {
+    state.config = cfg;
+    state.cards = buildDeck(cfg);
+    state.player = 1;
+    state.turn = { flipped: [], outcome: null };
+    state.history = [];
+    state.phase = 'playing';
+    save();
+    renderBoard(true);
+    show('game');
+  };
+
+  const unpaid = state.winners.filter((w) => !w.paid).length;
+  if (unpaid) {
+    modal(`
+      <h2>Keep winners list?</h2>
+      <p>${unpaid} winner(s) are still unpaid. New winners will be added to the same list.</p>
+      <button class="btn primary" data-act="ok">Start new board</button>
+      <button class="btn ghost" data-act="cancel">Cancel</button>`, '', {
+      ok: () => { closeModal(); begin(); },
+      cancel: closeModal,
+    });
+  } else begin();
+}
+
+/* ---------------- board ---------------- */
+
+function cardHTML(c, i) {
+  let front;
+  if (c.type === 'bokya') front = `<div class="face front bokya"><div class="ico">🪨</div><div class="kind">Bokya</div></div>`;
+  else if (c.type === 'jackpot') front = `<div class="face front jackpot"><div class="ico">${c.icon || '⭐'}</div><div class="kind">Jackpot</div><div class="amt">${fmt(c.amount)}</div></div>`;
+  else front = `<div class="face front prize"><div class="ico">${c.icon || '🎁'}</div><div class="kind">Prize</div><div class="amt">${fmt(c.amount)}</div></div>`;
+  return `<button type="button" class="card" data-i="${i}" aria-label="Card ${i + 1}">
+    <div class="card-inner">
+      <div class="face back"><span class="num" aria-hidden="true">${state.config?.showNumbers ? i + 1 : '❄'}</span></div>
+      ${front}
+    </div></button>`;
+}
+
+function renderBoard(rebuild) {
+  const board = $('#board');
+  if (rebuild || board.children.length !== state.cards.length) {
+    board.innerHTML = state.cards.map(cardHTML).join('');
+    layoutBoard();
+  }
+  const flipped = new Set(state.turn.flipped);
+  [...board.children].forEach((el, i) => {
+    const c = state.cards[i];
+    const up = c.won || flipped.has(i);
+    el.classList.toggle('up', up);
+    el.classList.toggle('won', c.won);
+    el.classList.toggle('picked', flipped.has(i));
+    el.classList.toggle('locked', up);
+    el.setAttribute('aria-label', up ? `Card ${i + 1}: ${c.type === 'bokya' ? 'Bokya' : c.type + ' ' + c.amount}` : `Card ${i + 1}, face down`);
+  });
+  $('#player-num').textContent = '#' + state.player;
+  renderRemaining();
+}
+
+function renderRemaining() {
+  const groups = new Map();
+  state.cards.forEach((c) => {
+    if (!isPrizeLike(c)) return;
+    const k = groupOf(c);
+    if (!groups.has(k)) groups.set(k, { type: c.type, amount: c.amount, total: 0, left: 0 });
+    const g = groups.get(k);
+    g.total++; if (!c.won) g.left++;
+  });
+  const per = (t) => (t === 'jackpot' ? 3 : 2);
+  const chips = [...groups.values()]
+    .sort((a, b) => (a.type === b.type ? b.amount - a.amount : a.type === 'jackpot' ? -1 : 1))
+    .map((g) => {
+      const leftSets = g.left / per(g.type), totalSets = g.total / per(g.type);
+      const label = g.type === 'jackpot' ? `★ ${fmt(g.amount)}` : fmt(g.amount);
+      return `<span class="chip ${g.type === 'jackpot' ? 'jp' : ''} ${leftSets === 0 ? 'done' : ''}">${label} · ${leftSets}/${totalSets} left</span>`;
+    });
+  $('#remaining').innerHTML = chips.join('');
+}
+
+function layoutBoard() {
+  const wrap = $('#board-wrap');
+  const n = state.cards.length;
+  if (!n || wrap.offsetParent === null) return;
+  const cs = getComputedStyle(wrap);
+  const W = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const H = wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const gap = Math.max(4, Math.min(10, Math.round(Math.min(W, H) / 70)));
+  let best = { w: 0, cols: 1 };
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const w = Math.min((W - gap * (cols - 1)) / cols, ((H - gap * (rows - 1)) / rows) * 0.75);
+    if (w > best.w) best = { w, cols };
+  }
+  const root = document.documentElement.style;
+  root.setProperty('--card-w', Math.max(28, Math.floor(best.w)) + 'px');
+  root.setProperty('--gap', gap + 'px');
+  $('#board').style.setProperty('--cols', best.cols);
+}
+
+function setStatus(text, cls = '') {
+  const s = $('#status');
+  s.textContent = text;
+  s.className = 'status ' + cls;
+}
+
+function defaultStatus() {
+  const f = state.turn.flipped.length;
+  if (f === 0) setStatus('Tap 2 cards');
+  else if (f === 1) setStatus('Tap 1 more card');
+}
+
+/* ---------------- turn logic ---------------- */
+
+function onCardTap(i) {
+  if (busy || state.phase !== 'playing' || state.turn.outcome) return;
+  const c = state.cards[i];
+  if (!c || c.won || state.turn.flipped.includes(i)) return;
+
+  state.turn.flipped.push(i);
+  if (navigator.vibrate) navigator.vibrate(15);
+  save();
+  renderBoard();
+  evaluate();
+}
+
+function evaluate() {
+  const f = state.turn.flipped.map((i) => state.cards[i]);
+  if (f.length < 2) { defaultStatus(); return; }
+
+  const [a, b] = f;
+  if (f.length === 2) {
+    if (a.type === 'bokya' && b.type === 'bokya') return resolve({ kind: 'miss', bokya: true });
+    if (keyOf(a) === keyOf(b)) {
+      if (a.type === 'prize') return resolve({ kind: 'win', type: 'prize', amount: a.amount, icon: a.icon });
+      if (a.type === 'jackpot') {
+        setStatus('⭐ Jackpot chance! Flip ONE more card', 'hot');
+        state.turn.flipped.forEach((i) => $('#board').children[i].classList.add('flash'));
+        return;
+      }
+    }
+    return resolve({ kind: 'miss' });
+  }
+  // 3rd flip — only reachable after a jackpot pair
+  if (keyOf(f[2]) === keyOf(a)) return resolve({ kind: 'win', type: 'jackpot', amount: a.amount, icon: a.icon });
+  return resolve({ kind: 'miss', nearJackpot: true });
+}
+
+function resolve(outcome) {
+  state.turn.outcome = outcome;
+  save();
+  busy = true;
+  // let the flip animation land before reacting
+  setTimeout(() => { busy = false; presentOutcome(); }, 550);
+}
+
+function presentOutcome() {
+  const o = state.turn.outcome;
+  if (!o) return;
+  document.querySelectorAll('.card.flash').forEach((el) => el.classList.remove('flash'));
+
+  if (o.kind === 'miss') {
+    setStatus(o.bokya ? '🪨 Bokya pair! No prize — next player'
+      : o.nearJackpot ? 'So close! No jackpot — next player' : 'No match — next player', 'bad');
+    busy = true;
+    clearTimeout(missTimer);
+    missTimer = setTimeout(() => { busy = false; endTurn(); }, MISS_DELAY);
+    return;
+  }
+
+  if (o.kind === 'win') {
+    const jp = o.type === 'jackpot';
+    setStatus(jp ? '⭐ JACKPOT! ⭐' : '🎁 Match!', 'good');
+    if (navigator.vibrate) navigator.vibrate(jp ? [100, 50, 100, 50, 300] : [60, 40, 120]);
+    modal(`
+      <div class="emoji">${o.icon || (jp ? '🌟' : '🎁')}</div>
+      <h2>${jp ? 'JACKPOT!' : 'Merry Christmas!'}</h2>
+      <div class="big-amt">${fmt(o.amount)}</div>
+      <p>Enter your name so you can collect your prize.</p>
+      <input type="text" id="winner-name" maxlength="40" autocomplete="off" autocapitalize="words" placeholder="Your name">
+      <div class="err" id="name-err"></div>
+      <button class="btn ${jp ? 'gold' : 'primary'}" data-act="save">Save my name</button>`, jp ? 'jackpot' : 'win', {
+      save: () => {
+        const name = $('#winner-name').value.trim();
+        if (!name) { $('#name-err').textContent = 'Please type your name.'; $('#winner-name').focus(); return; }
+        recordWin(name, o);
+        closeModal();
+      },
+    });
+    const input = $('#winner-name');
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('[data-act="save"]').click(); });
+    setTimeout(() => input.focus(), 350);
+  }
+}
+
+function recordWin(name, o) {
+  pushHistory();
+  state.turn.flipped.forEach((i) => { state.cards[i].won = true; });
+  state.winners.push({
+    id: Date.now().toString(36) + secureRandomInt(1e6).toString(36),
+    name, type: o.type, amount: o.amount, time: new Date().toISOString(), paid: false,
+  });
+  nextPlayer();
+}
+
+function endTurn() {
+  pushHistory();
+  nextPlayer();
+}
+
+function nextPlayer() {
+  state.player++;
+  state.turn = { flipped: [], outcome: null };
+  const prizesLeft = state.cards.some((c) => isPrizeLike(c) && !c.won);
+  if (!prizesLeft) state.phase = 'over';
+  save();
+  renderBoard();
+  defaultStatus();
+  if (state.phase === 'over') showGameOver();
+}
+
+function showGameOver() {
+  setStatus('All prizes won!', 'good');
+  modal(`
+    <div class="emoji">🎅</div>
+    <h2>All prizes won!</h2>
+    <p>The board is cleared. Open the host menu to see the winners list or start a new board.</p>
+    <button class="btn primary" data-act="host">Host menu</button>`, '', {
+    host: () => { closeModal(); openHostMenu(); },
+  });
+}
+
+/* ---------------- host menu ---------------- */
+
+function requirePin(then) {
+  const pin = state.config?.pin;
+  if (!pin) return then();
+  modal(`
+    <h2>Host PIN</h2>
+    <p>Enter the PIN to continue.</p>
+    <input type="password" id="pin-in" inputmode="numeric" autocomplete="off" maxlength="8">
+    <div class="err" id="pin-err"></div>
+    <button class="btn primary" data-act="ok">Unlock</button>
+    <button class="btn ghost" data-act="cancel">Cancel</button>`, '', {
+    ok: () => {
+      if ($('#pin-in').value === pin) { closeModal(); then(); }
+      else { $('#pin-err').textContent = 'Wrong PIN'; $('#pin-in').value = ''; $('#pin-in').focus(); }
+    },
+    cancel: () => { closeModal(); resumeGame(); },
+  });
+  const input = $('#pin-in');
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('[data-act="ok"]').click(); });
+  setTimeout(() => input.focus(), 300);
+}
+
+function openHostMenu() {
+  requirePin(() => {
+    const canUndo = state.history.length > 0;
+    modal(`
+      <h2>Host menu</h2>
+      <p>Player #${state.player} · ${state.winners.length} winner(s) recorded</p>
+      <div class="menu-list">
+        <button class="btn" data-act="winners">Winners &amp; payouts</button>
+        <button class="btn" data-act="undo" ${canUndo ? '' : 'disabled'}>Undo last turn</button>
+        <button class="btn" data-act="reveal">Peek at board (host only)</button>
+        <button class="btn danger" data-act="new">End game / new board</button>
+        <button class="btn ghost" data-act="close">Back to game</button>
+      </div>`, '', {
+      winners: () => { closeModal(); renderWinners(); show('winners'); },
+      undo: () => { closeModal(); undo(); },
+      reveal: () => { closeModal(); peek(); },
+      new: () => confirmNewBoard(),
+      close: () => { closeModal(); resumeGame(); },
+    });
+  });
+}
+
+function resumeGame() {
+  if (state.phase === 'over') return showGameOver();
+  const o = state.turn.outcome;
+  if (o && o.kind !== 'miss') presentOutcome();
+}
+
+function confirmNewBoard() {
+  modal(`
+    <h2>End this game?</h2>
+    <p>The current board will be discarded. The winners list is kept.</p>
+    <button class="btn danger" data-act="yes">End game &amp; go to setup</button>
+    <button class="btn ghost" data-act="no">Cancel</button>`, '', {
+    yes: () => {
+      closeModal();
+      clearTimeout(missTimer); busy = false;
+      state.phase = 'setup';
+      state.turn = { flipped: [], outcome: null };
+      save();
+      renderSetup();
+      show('setup');
+    },
+    no: () => { closeModal(); openHostMenu(); },
+  });
+}
+
+function undo() {
+  const prev = state.history.pop();
+  if (!prev) return;
+  clearTimeout(missTimer); busy = false;
+  Object.assign(state, prev);
+  state.turn = { flipped: [], outcome: null };
+  save();
+  renderBoard();
+  defaultStatus();
+  setStatus(`Undone — Player #${state.player}'s turn again`);
+}
+
+function peek() {
+  const board = $('#board');
+  board.querySelectorAll('.card').forEach((el) => el.classList.add('up'));
+  busy = true;
+  setStatus('Host peek — tap anywhere to hide', 'hot');
+  const hide = () => {
+    document.removeEventListener('pointerdown', hide, true);
+    busy = false;
+    renderBoard();
+    defaultStatus();
+    resumeGame();
+  };
+  setTimeout(() => document.addEventListener('pointerdown', hide, true), 300);
+}
+
+/* ---------------- winners screen ---------------- */
+
+function renderWinners() {
+  const w = state.winners;
+  const owed = w.filter((x) => !x.paid).reduce((s, x) => s + x.amount, 0);
+  const paid = w.filter((x) => x.paid).reduce((s, x) => s + x.amount, 0);
+  $('#totals').innerHTML = `
+    <div class="tot"><div class="v">${w.length}</div><div class="l">Winners</div></div>
+    <div class="tot"><div class="v">${fmt(owed)}</div><div class="l">Unpaid</div></div>
+    <div class="tot"><div class="v">${fmt(paid)}</div><div class="l">Paid</div></div>`;
+
+  const list = $('#win-list');
+  if (!w.length) { list.innerHTML = '<p class="empty-note">No winners yet.</p>'; return; }
+  list.innerHTML = [...w].reverse().map((x) => {
+    const t = new Date(x.time);
+    return `<div class="win-row ${x.paid ? 'paid' : ''}" data-id="${x.id}">
+      <div>
+        <input class="nm" type="text" value="${esc(x.name)}" aria-label="Winner name">
+        <div class="meta">${x.type === 'jackpot' ? '★ Jackpot' : 'Prize'} · ${t.toLocaleDateString()} ${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+      </div>
+      <div class="amt ${x.type === 'jackpot' ? 'jp' : ''}">${fmt(x.amount)}</div>
+      <label class="paid-toggle"><input type="checkbox" ${x.paid ? 'checked' : ''}> Paid</label>
+    </div>`;
+  }).join('');
+
+  list.querySelectorAll('.win-row').forEach((row) => {
+    const rec = state.winners.find((x) => x.id === row.dataset.id);
+    row.querySelector('input[type=checkbox]').addEventListener('change', (e) => {
+      rec.paid = e.target.checked; save(); renderWinners();
+    });
+    row.querySelector('.nm').addEventListener('change', (e) => {
+      const v = e.target.value.trim();
+      if (v) { rec.name = v; save(); } else e.target.value = rec.name;
+    });
+  });
+}
+
+function exportCSV() {
+  const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
+  const rows = [['Name', 'Type', 'Amount', 'Time', 'Paid']]
+    .concat(state.winners.map((w) => [w.name, w.type, w.amount, new Date(w.time).toLocaleString(), w.paid ? 'yes' : 'no']));
+  const csv = rows.map((r) => r.map(q).join(',')).join('\r\n');
+  const blob = new Blob(['﻿' + csv], { type: 'text/csv' });
+  const name = `winners-${new Date().toISOString().slice(0, 10)}.csv`;
+  const file = new File([blob], name, { type: 'text/csv' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: 'Winners list' }).catch(() => download(blob, name));
+  } else download(blob, name);
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function clearWinners() {
+  modal(`
+    <h2>Clear winners list?</h2>
+    <p>This permanently deletes all ${state.winners.length} winner record(s). Export a CSV first if you need them.</p>
+    <button class="btn danger" data-act="yes">Delete all</button>
+    <button class="btn ghost" data-act="no">Cancel</button>`, '', {
+    yes: () => { state.winners = []; state.history = []; save(); closeModal(); renderWinners(); },
+    no: closeModal,
+  });
+}
+
+/* ---------------- modal ---------------- */
+
+function modal(html, cls, actions) {
+  const card = $('#modal-card');
+  card.className = 'modal-card ' + (cls || '');
+  card.innerHTML = html;
+  card.querySelectorAll('[data-act]').forEach((b) => {
+    b.addEventListener('click', () => actions[b.dataset.act]?.());
+  });
+  $('#modal').hidden = false;
+}
+function closeModal() { $('#modal').hidden = true; $('#modal-card').innerHTML = ''; }
+
+/* ---------------- wake lock ---------------- */
+
+let wakeLock = null;
+async function requestWakeLock() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch { /* not allowed */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !$('#game').hidden) requestWakeLock(); });
+
+/* ---------------- snow ---------------- */
+
+(function makeSnow() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = $('#snow');
+  const n = Math.min(60, Math.round(innerWidth / 18));
+  let html = '';
+  for (let i = 0; i < n; i++) {
+    const size = 8 + Math.random() * 14;
+    html += `<span class="flake" style="left:${Math.random() * 100}%;font-size:${size}px;opacity:${0.35 + Math.random() * 0.55};` +
+      `animation-duration:${8 + Math.random() * 12}s;animation-delay:${-Math.random() * 20}s;--drift:${Math.round(Math.random() * 80 - 40)}px">❄</span>`;
+  }
+  box.innerHTML = html;
+})();
+
+/* ---------------- wire up ---------------- */
+
+$('#add-prize').addEventListener('click', () => { $('#prize-rows').appendChild(cfgRow('prize')); renderEmptyNotes(); updateSummary(); });
+$('#add-jackpot').addEventListener('click', () => { $('#jackpot-rows').appendChild(cfgRow('jackpot')); renderEmptyNotes(); updateSummary(); });
+$('#bokya').addEventListener('input', updateSummary);
+$('#start').addEventListener('click', startGame);
+$('#setup-winners').addEventListener('click', () => { renderWinners(); show('winners'); });
+$('#board').addEventListener('click', (e) => {
+  const el = e.target.closest('.card');
+  if (el) onCardTap(Number(el.dataset.i));
+});
+$('#host-btn').addEventListener('click', () => { if (!busy) openHostMenu(); });
+$('#winners-back').addEventListener('click', () => {
+  if (state.phase === 'setup') { show('setup'); return; }
+  show('game');
+  resumeGame();
+});
+$('#export-csv').addEventListener('click', exportCSV);
+$('#clear-winners').addEventListener('click', clearWinners);
+window.addEventListener('resize', layoutBoard);
+window.addEventListener('orientationchange', () => setTimeout(layoutBoard, 200));
+
+// boot
+renderSetup();
+if (state.phase === 'setup' || !state.cards.length) {
+  state.phase = 'setup';
+  show('setup');
+} else {
+  show('game');
+  renderBoard(true);
+  if (state.phase === 'over') showGameOver();
+  else if (state.turn.outcome) presentOutcome();
+  else if (state.turn.flipped.length) evaluate();
+  else defaultStatus();
+}
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

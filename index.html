@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0b2418">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Flip Match">
+  <title>Flip Match</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="lights" aria-hidden="true"></div>
+  <div class="snow" id="snow" aria-hidden="true"></div>
+
+  <!-- ============ SETUP ============ -->
+  <section id="setup" class="screen" hidden>
+    <div class="setup-wrap">
+      <h1 class="logo"><span class="hat">🎄</span> Flip <span>Match</span></h1>
+      <p class="sub">Christmas edition 🎁 Set up the board, then hand the device to the line.</p>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Minor prizes <small>2 cards each</small> <span class="sec-tot">Total: <b id="minor-total">0</b></span></h2>
+          <button type="button" class="btn small ghost" id="add-prize">+ Add</button>
+        </div>
+        <div class="row-labels"><span>Amount</span><span>Pairs</span><span></span></div>
+        <div id="prize-rows"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Jackpots <small>3 cards each</small> <span class="sec-tot">Total: <b id="jackpot-total">0</b></span></h2>
+          <button type="button" class="btn small ghost" id="add-jackpot">+ Add</button>
+        </div>
+        <div class="row-labels"><span>Amount</span><span>How many</span><span></span></div>
+        <div id="jackpot-rows"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Bokya 🪨 <small>lumps of coal — decoy cards, never win</small></h2>
+        <label class="field">
+          <span>Number of Bokya cards</span>
+          <input type="number" id="bokya" min="0" step="1" inputmode="numeric" value="4">
+        </label>
+      </div>
+
+      <div class="panel">
+        <h2>Card backs</h2>
+        <label class="check-field">
+          <input type="checkbox" id="show-numbers">
+          <span><b>Show numbers on cards</b><br><small>Easier — players can call out card positions. Leave off for more challenge.</small></span>
+        </label>
+      </div>
+
+      <div class="panel">
+        <h2>Host PIN <small>locks host controls &amp; winners list</small></h2>
+        <label class="field">
+          <span>PIN (optional, numbers only)</span>
+          <input type="password" id="pin" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="e.g. 1234">
+        </label>
+      </div>
+
+      <div class="summary" id="summary"></div>
+      <p class="error" id="setup-error" role="alert"></p>
+
+      <div class="setup-actions">
+        <button type="button" class="btn ghost" id="setup-winners">Winners list</button>
+        <button type="button" class="btn primary big" id="start">Shuffle &amp; start</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ GAME ============ -->
+  <section id="game" class="screen" hidden>
+    <header class="topbar">
+      <div class="turn">
+        <span class="turn-label">Player</span>
+        <span class="turn-num" id="player-num">#1</span>
+      </div>
+      <div class="status" id="status">Tap 2 cards</div>
+      <button type="button" class="btn small ghost" id="host-btn" aria-label="Host menu">☰ Host</button>
+    </header>
+    <div class="remaining" id="remaining"></div>
+    <main class="board-wrap" id="board-wrap">
+      <div class="board" id="board"></div>
+    </main>
+  </section>
+
+  <!-- ============ WINNERS ============ -->
+  <section id="winners" class="screen" hidden>
+    <div class="setup-wrap">
+      <div class="panel-head">
+        <h1 class="logo small">Winners</h1>
+        <button type="button" class="btn ghost" id="winners-back">← Back</button>
+      </div>
+      <div class="totals" id="totals"></div>
+      <div class="win-list" id="win-list"></div>
+      <div class="setup-actions">
+        <button type="button" class="btn ghost" id="export-csv">Export CSV</button>
+        <button type="button" class="btn ghost danger" id="clear-winners">Clear list</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ MODALS ============ -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal-card" id="modal-card"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

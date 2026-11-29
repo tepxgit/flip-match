@@ -1,0 +1,46 @@
+# 🎄 Flip Match — Christmas Edition
+
+Memory-match prize game for a line of players on one phone or tablet. Pure HTML/CSS/JS, no backend, works offline once loaded.
+
+## Rules
+- Every prize pair and jackpot set has its own picture (🎅, ⛄, 🦌…). Cards only match their own twins, even if the amount is the same.
+- **Minor prize:** flip the 2 cards with the same picture → win it.
+- **Jackpot:** flip 2 cards of the same jackpot set → get a 3rd flip. 3rd card also from that set → win it.
+- **Bokya (🪨):** decoy cards that never win. Flipping them just wastes the turn (a Bokya pair is a normal miss).
+- Anything else is a miss: cards stay up for 2 seconds, flip back, next player.
+- Winners type their name; won cards stay face-up and out of play.
+- Game ends when every prize and jackpot is won (or the host ends it).
+
+## Host
+- **Setup:** prize rows (amount + pairs), jackpot rows (amount + how many), Bokya count, optional PIN.
+- **☰ Host** button (PIN-protected): winners & payouts, undo last turn, peek at board, end game / new board.
+- **Winners list:** edit names, tick **Paid**, export CSV. Kept across games until you clear it.
+- Everything is saved on the device, so refreshing or closing the browser doesn't lose the game.
+
+## Run locally
+```
+python3 -m http.server 8000
+```
+Open http://localhost:8000. To try it on a phone on the same Wi-Fi, open `http://<your-mac-ip>:8000`.
+
+## Deploy free (pick one)
+**Netlify Drop (easiest, no account setup with git):** go to https://app.netlify.com/drop and drag this whole folder onto the page. You get a link instantly.
+
+**GitHub Pages:**
+1. Create a new public repo on GitHub and push this folder to it.
+2. Repo → Settings → Pages → Source: *Deploy from a branch* → `main` / root → Save.
+3. Your link: `https://<username>.github.io/<repo>/`.
+
+**Cloudflare Pages:** Workers & Pages → Create → Pages → upload this folder.
+
+## Install on phone/tablet
+Open the link, then:
+- **iPhone/iPad (Safari):** Share → *Add to Home Screen*.
+- **Android (Chrome):** ⋮ menu → *Install app* / *Add to Home screen*.
+
+It then opens full-screen and works without internet.
+
+## Updating
+After changing any file, bump `VERSION` in `sw.js` (e.g. `flipmatch-v2`) so installed copies pick up the change.
+
+> Note: the winners list lives only on that one device. Export the CSV regularly as a backup.
