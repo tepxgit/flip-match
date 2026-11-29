@@ -142,6 +142,8 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .front.bokya .kind { color: var(--bokya); opacity: 1; }
 .card.won { cursor: default; }
 .card.won .front { opacity: .38; filter: saturate(.35); }
+.card.revealed { cursor: default; }
+.card.revealed .front { opacity: .6; }
 .card.won::after { content: none; }
 .card.locked { cursor: default; }
 .card.picked .front { outline: 4px solid #fff; outline-offset: -4px; }

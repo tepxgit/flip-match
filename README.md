@@ -7,6 +7,7 @@ Memory-match prize game for a line of players on one phone or tablet. Pure HTML/
 - **Minor prize:** flip the 2 cards with the same picture → win it.
 - **Jackpot:** flip 2 cards of the same jackpot set → get a 3rd flip. 3rd card also from that set → win it.
 - **Bokya (🪨):** decoy cards that never win. Flipping them just wastes the turn (a Bokya pair is a normal miss).
+  - Optional (setup checkbox): **Bokya stay face-up once picked**, even when not a pair.
 - Anything else is a miss: cards stay up for 2 seconds, flip back, next player.
 - Winners type their name; won cards stay face-up and out of play.
 - Game ends when every prize and jackpot is won (or the host ends it).

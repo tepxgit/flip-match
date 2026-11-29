@@ -27,6 +27,7 @@ const defaultConfig = () => ({
   bokya: 4,
   pin: '',
   showNumbers: false,
+  bokyaStay: false,
 });
 
 let state = load() || {
@@ -150,6 +151,7 @@ function renderSetup() {
   $('#bokya').value = cfg.bokya;
   $('#pin').value = cfg.pin || '';
   $('#show-numbers').checked = !!cfg.showNumbers;
+  $('#bokya-stay').checked = !!cfg.bokyaStay;
   renderEmptyNotes();
   updateSummary();
 }
@@ -187,7 +189,8 @@ function readSetup() {
   if (pin && !/^\d{1,8}$/.test(pin)) errors.push('PIN must be numbers only.');
 
   const showNumbers = $('#show-numbers').checked;
-  return { cfg: { prizes, jackpots, bokya, pin, showNumbers }, errors: [...new Set(errors)] };
+  const bokyaStay = $('#bokya-stay').checked;
+  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay }, errors: [...new Set(errors)] };
 }
 
 function updateSummary() {
@@ -273,9 +276,10 @@ function renderBoard(rebuild) {
   const flipped = new Set(state.turn.flipped);
   [...board.children].forEach((el, i) => {
     const c = state.cards[i];
-    const up = c.won || flipped.has(i);
+    const up = c.won || c.revealed || flipped.has(i);
     el.classList.toggle('up', up);
     el.classList.toggle('won', c.won);
+    el.classList.toggle('revealed', !!c.revealed);
     el.classList.toggle('picked', flipped.has(i));
     el.classList.toggle('locked', up);
     el.setAttribute('aria-label', up ? `Card ${i + 1}: ${c.type === 'bokya' ? 'Bokya' : c.type + ' ' + c.amount}` : `Card ${i + 1}, face down`);
@@ -341,7 +345,7 @@ function defaultStatus() {
 function onCardTap(i) {
   if (busy || state.phase !== 'playing' || state.turn.outcome) return;
   const c = state.cards[i];
-  if (!c || c.won || state.turn.flipped.includes(i)) return;
+  if (!c || c.won || c.revealed || state.turn.flipped.includes(i)) return;
 
   state.turn.flipped.push(i);
   if (navigator.vibrate) navigator.vibrate(15);
@@ -431,6 +435,10 @@ function recordWin(name, o) {
 
 function endTurn() {
   pushHistory();
+  // Option: any Bokya picked this turn stays face-up for the rest of the game.
+  if (state.config?.bokyaStay) {
+    state.turn.flipped.forEach((i) => { if (state.cards[i].type === 'bokya') state.cards[i].revealed = true; });
+  }
   nextPlayer();
 }
 
