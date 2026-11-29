@@ -707,36 +707,58 @@ const sfx = (() => {
   /* ---- background music: public-domain carols, synthesized ---- */
   const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
   const freqOf = (n) => { const m = /^([A-G])(#?)(\d)$/.exec(n); const midi = 12 * (+m[3] + 1) + NOTE[m[1]] + (m[2] ? 1 : 0); return 440 * 2 ** ((midi - 69) / 12); };
-  const ROOT = { C: 'C3', D: 'D3', F: 'F3', G: 'G3' };
-  // each bar: [chord, "note:beats note:beats ..."]
+  // chord tones (bass octave); D and E are dominant-style (F#, G#) for a brighter pull
+  const CHORD = {
+    C: ['C3', 'E3', 'G3'], F: ['F2', 'A2', 'C3'], G: ['G2', 'B2', 'D3'],
+    D: ['D3', 'F#3', 'A3'], E: ['E3', 'G#3', 'B3'], A: ['A2', 'C3', 'E3'],
+  };
+  // each bar: [chord, "note:beats ..."]; "r" is a rest. beats = beats per bar.
   const SONGS = [
-    { name: 'Jingle Bells', bpm: 132, swingBells: true, bars: [
+    { name: 'Jingle Bells', bpm: 152, beats: 4, bars: [
+      // verse — Dashing through the snow
+      ['C', 'G4:1 E5:1 D5:1 C5:1'], ['C', 'G4:3 G4:.5 G4:.5'], ['C', 'G4:1 E5:1 D5:1 C5:1'], ['F', 'A4:4'],
+      ['F', 'A4:1 F5:1 E5:1 D5:1'], ['G', 'B4:4'], ['G', 'G5:1 G5:1 F5:1 D5:1'], ['C', 'E5:4'],
+      ['C', 'G4:1 E5:1 D5:1 C5:1'], ['C', 'G4:4'], ['C', 'G4:1 E5:1 D5:1 C5:1'], ['F', 'A4:3 A4:1'],
+      ['F', 'A4:1 F5:1 E5:1 D5:1'], ['G', 'G5:1 G5:1 G5:1 G5:1'], ['G', 'A5:1 G5:1 F5:1 D5:1'], ['C', 'C5:2 r:2'],
+      // chorus — Jingle bells, jingle bells
       ['C', 'E5:1 E5:1 E5:2'], ['C', 'E5:1 E5:1 E5:2'], ['C', 'E5:1 G5:1 C5:1.5 D5:.5'], ['C', 'E5:4'],
       ['F', 'F5:1 F5:1 F5:1.5 F5:.5'], ['C', 'F5:1 E5:1 E5:1 E5:.5 E5:.5'], ['D', 'E5:1 D5:1 D5:1 E5:1'], ['G', 'D5:2 G5:2'],
       ['C', 'E5:1 E5:1 E5:2'], ['C', 'E5:1 E5:1 E5:2'], ['C', 'E5:1 G5:1 C5:1.5 D5:.5'], ['C', 'E5:4'],
       ['F', 'F5:1 F5:1 F5:1 F5:1'], ['C', 'F5:1 E5:1 E5:1 E5:.5 E5:.5'], ['G', 'G5:1 G5:1 F5:1 D5:1'], ['C', 'C5:4'],
     ] },
-    { name: 'Deck the Halls', bpm: 120, bars: [
-      ['C', 'G5:1.5 F5:.5 E5:1 D5:1'], ['C', 'C5:1 D5:1 E5:1 C5:1'], ['G', 'D5:.5 E5:.5 F5:.5 D5:.5 E5:1.5 D5:.5'], ['C', 'C5:1 B4:1 C5:2'],
-      ['C', 'G5:1.5 F5:.5 E5:1 D5:1'], ['C', 'C5:1 D5:1 E5:1 C5:1'], ['G', 'D5:.5 E5:.5 F5:.5 D5:.5 E5:1.5 D5:.5'], ['C', 'C5:1 B4:1 C5:2'],
-      ['G', 'D5:1.5 E5:.5 F5:1 D5:1'], ['C', 'E5:1.5 F5:.5 G5:1 D5:1'], ['D', 'E5:.5 F#5:.5 G5:1 A5:.5 B5:.5 C6:1'], ['G', 'B5:1 A5:1 G5:2'],
-      ['C', 'G5:1.5 F5:.5 E5:1 D5:1'], ['C', 'C5:1 D5:1 E5:1 C5:1'], ['F', 'A5:.5 A5:.5 A5:.5 A5:.5 G5:1.5 F5:.5'], ['C', 'E5:1 D5:1 C5:2'],
+    { name: 'We Wish You a Merry Christmas', bpm: 168, beats: 3, bars: [
+      ['G', 'r:2 G4:1'],
+      ['C', 'C5:1 C5:.5 D5:.5 C5:.5 B4:.5'], ['F', 'A4:1 A4:1 A4:1'], ['D', 'D5:1 D5:.5 E5:.5 D5:.5 C5:.5'], ['G', 'B4:1 G4:1 G4:1'],
+      ['E', 'E5:1 E5:.5 F5:.5 E5:.5 D5:.5'], ['A', 'C5:1 A4:1 G4:.5 G4:.5'], ['G', 'A4:1 D5:1 B4:1'], ['C', 'C5:2 G4:1'],
+      ['C', 'C5:1 C5:.5 D5:.5 C5:.5 B4:.5'], ['F', 'A4:1 A4:1 A4:1'], ['D', 'D5:1 D5:.5 E5:.5 D5:.5 C5:.5'], ['G', 'B4:1 G4:1 G4:1'],
+      ['E', 'E5:1 E5:.5 F5:.5 E5:.5 D5:.5'], ['A', 'C5:1 A4:1 G4:.5 G4:.5'], ['G', 'A4:1 D5:1 B4:1'], ['C', 'C5:2 G4:1'],
+      // Good tidings we bring
+      ['C', 'C5:1 C5:1 C5:1'], ['G', 'B4:2 B4:1'], ['A', 'C5:1 B4:1 A4:1'], ['G', 'G4:2 D5:1'],
+      ['C', 'E5:1 D5:1 C5:1'], ['C', 'G5:1 G4:1 G4:.5 G4:.5'], ['G', 'A4:1 D5:1 B4:1'], ['C', 'C5:3'],
     ] },
   ];
   // Flatten a song into timed events (seconds from song start).
   function compile(song) {
-    const spb = 60 / song.bpm, ev = [];
+    const spb = 60 / song.bpm, ev = [], B = song.beats;
     song.bars.forEach(([chord, mel], bi) => {
-      const bar = bi * 4;
+      const bar = bi * B;
       let b = 0;
-      mel.split(' ').forEach((tok) => { const [n, d] = tok.split(':'); ev.push({ t: (bar + b) * spb, k: 'mel', f: freqOf(n), d: +d * spb }); b += +d; });
-      const r = freqOf(ROOT[chord]);
-      ev.push({ t: bar * spb, k: 'bass', f: r, d: spb * 1.6 });
-      ev.push({ t: (bar + 2) * spb, k: 'bass', f: r * 0.75, d: spb * 1.6 });
-      for (let q = 0; q < 4; q++) ev.push({ t: (bar + q) * spb, k: 'bell', v: q % 2 ? 0.05 : 0.08 });
-      if (song.swingBells) for (let q = 0; q < 4; q++) ev.push({ t: (bar + q + 0.5) * spb, k: 'bell', v: 0.035 });
+      mel.split(' ').forEach((tok) => {
+        const [n, d] = tok.split(':');
+        if (n !== 'r') ev.push({ t: (bar + b) * spb, k: 'mel', f: freqOf(n), d: +d * spb });
+        b += +d;
+      });
+      const tones = CHORD[chord].map(freqOf);
+      // oom-pah: bass on 1 (and 3 in 4/4, alternating to the 5th), chord stabs on the other beats
+      for (let q = 0; q < B; q++) {
+        const at = (bar + q) * spb;
+        if (q === 0) { ev.push({ t: at, k: 'bass', f: tones[0], d: spb * 0.9 }); ev.push({ t: at, k: 'kick' }); }
+        else if (B === 4 && q === 2) { ev.push({ t: at, k: 'bass', f: tones[2] / 2, d: spb * 0.9 }); ev.push({ t: at, k: 'kick' }); }
+        else ev.push({ t: at, k: 'stab', fs: tones.map((f) => f * 2), d: spb * 0.35 });
+      }
+      for (let h = 0; h < B * 2; h++) ev.push({ t: (bar + h / 2) * spb, k: 'bell', v: h % 2 ? 0.04 : (h === 0 ? 0.1 : 0.07) });
     });
-    return { ev: ev.sort((a, b) => a.t - b.t), len: (song.bars.length * 4 + 4) * spb };   // + 1 bar rest
+    return { ev: ev.sort((a, b) => a.t - b.t), len: (song.bars.length * B + B) * spb };   // + 1 bar breather
   }
   const COMPILED = SONGS.map(compile);
   let musicOn = true, musicWanted = false, music = null, musicBus = null, duckTimer = null;
@@ -759,12 +781,19 @@ const sfx = (() => {
         music.idx++;
         if (at < ctx.currentTime - 0.05) continue;   // tab was asleep — skip, don't burst
         if (e.k === 'mel') {
-          tone(e.f, at, Math.max(0.25, e.d * 1.4), { type: 'triangle', vol: 0.16, out: musicBus });
-          tone(e.f * 2, at, Math.max(0.2, e.d), { type: 'sine', vol: 0.04, out: musicBus });
+          // glockenspiel-style lead: bright attack, ringing tail
+          tone(e.f, at, Math.max(0.3, e.d * 1.5), { type: 'triangle', vol: 0.15, out: musicBus });
+          tone(e.f * 2, at, Math.max(0.25, e.d * 1.1), { type: 'sine', vol: 0.06, out: musicBus });
+          tone(e.f * 4, at, 0.18, { type: 'sine', vol: 0.025, out: musicBus });
+          tone(e.f, at, Math.max(0.12, e.d * 0.8), { type: 'square', vol: 0.018, out: musicBus });
         } else if (e.k === 'bass') {
-          tone(e.f, at, e.d, { type: 'triangle', vol: 0.18, out: musicBus, attack: 0.01 });
+          tone(e.f, at, e.d, { type: 'triangle', vol: 0.22, out: musicBus, attack: 0.008 });
+        } else if (e.k === 'stab') {
+          e.fs.forEach((f) => tone(f, at, e.d, { type: 'triangle', vol: 0.045, out: musicBus, attack: 0.006 }));
+        } else if (e.k === 'kick') {
+          tone(110, at, 0.14, { type: 'sine', vol: 0.22, to: 45, out: musicBus });
         } else {
-          noise(at, 0.09, { vol: e.v, freq: 8000, q: 5, out: musicBus });
+          noise(at, 0.07, { vol: e.v, freq: 8500, q: 5, out: musicBus });
         }
       }
     }, 60);
