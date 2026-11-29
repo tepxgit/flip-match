@@ -114,6 +114,7 @@ function pushHistory() {
 function show(id) {
   ['setup', 'game', 'winners'].forEach((s) => { $('#' + s).hidden = s !== id; });
   if (id === 'game') { layoutBoard(); requestWakeLock(); }
+  if (typeof sfx !== 'undefined') sfx.setMusicWanted(id === 'game');
 }
 
 /* ---------------- setup screen ---------------- */
@@ -670,7 +671,7 @@ const sfx = (() => {
   try { muted = localStorage.getItem('flipmatch.muted') === '1'; } catch { /* ignore */ }
 
   function init() {
-    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return true; }
+    if (ctx) { if (ctx.state === 'suspended') ctx.resume().then(musicUpdate).catch(() => {}); else musicUpdate(); return true; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
     ctx = new AC();
@@ -678,26 +679,119 @@ const sfx = (() => {
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    if (ctx.state === 'suspended') ctx.resume().then(musicUpdate).catch(() => {}); else musicUpdate();
     return true;
   }
   const ready = () => !muted && ctx && ctx.state === 'running';
 
-  function tone(freq, t, dur, { type = 'sine', vol = 0.3, to = null, attack = 0.005 } = {}) {
+  function tone(freq, t, dur, { type = 'sine', vol = 0.3, to = null, attack = 0.005, out = null } = {}) {
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(vol, t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.05);
+    o.connect(g).connect(out || master); o.start(t); o.stop(t + dur + 0.05);
   }
-  function noise(t, dur, { vol = 0.3, freq = 3000, q = 1, type = 'bandpass', to = null } = {}) {
+  function noise(t, dur, { vol = 0.3, freq = 3000, q = 1, type = 'bandpass', to = null, out = null } = {}) {
     const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
     src.buffer = noiseBuf; f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
     if (to) f.frequency.exponentialRampToValueAtTime(to, t + dur);
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f).connect(g).connect(master); src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
+    src.connect(f).connect(g).connect(out || master); src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
   }
+
+  /* ---- background music: public-domain carols, synthesized ---- */
+  const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const freqOf = (n) => { const m = /^([A-G])(#?)(\d)$/.exec(n); const midi = 12 * (+m[3] + 1) + NOTE[m[1]] + (m[2] ? 1 : 0); return 440 * 2 ** ((midi - 69) / 12); };
+  const ROOT = { C: 'C3', D: 'D3', F: 'F3', G: 'G3' };
+  // each bar: [chord, "note:beats note:beats ..."]
+  const SONGS = [
+    { name: 'Jingle Bells', bpm: 132, swingBells: true, bars: [
+      ['C', 'E5:1 E5:1 E5:2'], ['C', 'E5:1 E5:1 E5:2'], ['C', 'E5:1 G5:1 C5:1.5 D5:.5'], ['C', 'E5:4'],
+      ['F', 'F5:1 F5:1 F5:1.5 F5:.5'], ['C', 'F5:1 E5:1 E5:1 E5:.5 E5:.5'], ['D', 'E5:1 D5:1 D5:1 E5:1'], ['G', 'D5:2 G5:2'],
+      ['C', 'E5:1 E5:1 E5:2'], ['C', 'E5:1 E5:1 E5:2'], ['C', 'E5:1 G5:1 C5:1.5 D5:.5'], ['C', 'E5:4'],
+      ['F', 'F5:1 F5:1 F5:1 F5:1'], ['C', 'F5:1 E5:1 E5:1 E5:.5 E5:.5'], ['G', 'G5:1 G5:1 F5:1 D5:1'], ['C', 'C5:4'],
+    ] },
+    { name: 'Deck the Halls', bpm: 120, bars: [
+      ['C', 'G5:1.5 F5:.5 E5:1 D5:1'], ['C', 'C5:1 D5:1 E5:1 C5:1'], ['G', 'D5:.5 E5:.5 F5:.5 D5:.5 E5:1.5 D5:.5'], ['C', 'C5:1 B4:1 C5:2'],
+      ['C', 'G5:1.5 F5:.5 E5:1 D5:1'], ['C', 'C5:1 D5:1 E5:1 C5:1'], ['G', 'D5:.5 E5:.5 F5:.5 D5:.5 E5:1.5 D5:.5'], ['C', 'C5:1 B4:1 C5:2'],
+      ['G', 'D5:1.5 E5:.5 F5:1 D5:1'], ['C', 'E5:1.5 F5:.5 G5:1 D5:1'], ['D', 'E5:.5 F#5:.5 G5:1 A5:.5 B5:.5 C6:1'], ['G', 'B5:1 A5:1 G5:2'],
+      ['C', 'G5:1.5 F5:.5 E5:1 D5:1'], ['C', 'C5:1 D5:1 E5:1 C5:1'], ['F', 'A5:.5 A5:.5 A5:.5 A5:.5 G5:1.5 F5:.5'], ['C', 'E5:1 D5:1 C5:2'],
+    ] },
+  ];
+  // Flatten a song into timed events (seconds from song start).
+  function compile(song) {
+    const spb = 60 / song.bpm, ev = [];
+    song.bars.forEach(([chord, mel], bi) => {
+      const bar = bi * 4;
+      let b = 0;
+      mel.split(' ').forEach((tok) => { const [n, d] = tok.split(':'); ev.push({ t: (bar + b) * spb, k: 'mel', f: freqOf(n), d: +d * spb }); b += +d; });
+      const r = freqOf(ROOT[chord]);
+      ev.push({ t: bar * spb, k: 'bass', f: r, d: spb * 1.6 });
+      ev.push({ t: (bar + 2) * spb, k: 'bass', f: r * 0.75, d: spb * 1.6 });
+      for (let q = 0; q < 4; q++) ev.push({ t: (bar + q) * spb, k: 'bell', v: q % 2 ? 0.05 : 0.08 });
+      if (song.swingBells) for (let q = 0; q < 4; q++) ev.push({ t: (bar + q + 0.5) * spb, k: 'bell', v: 0.035 });
+    });
+    return { ev: ev.sort((a, b) => a.t - b.t), len: (song.bars.length * 4 + 4) * spb };   // + 1 bar rest
+  }
+  const COMPILED = SONGS.map(compile);
+  let musicOn = true, musicWanted = false, music = null, musicBus = null, duckTimer = null;
+  try { musicOn = localStorage.getItem('flipmatch.music') !== '0'; } catch { /* ignore */ }
+
+  function musicStart() {
+    if (music || !ready()) return;
+    if (!musicBus) { musicBus = ctx.createGain(); musicBus.connect(master); }
+    musicBus.gain.cancelScheduledValues(ctx.currentTime);
+    musicBus.gain.setValueAtTime(0.0001, ctx.currentTime);
+    musicBus.gain.exponentialRampToValueAtTime(0.55, ctx.currentTime + 1.5);
+    music = { song: 0, idx: 0, t0: ctx.currentTime + 0.1 };
+    music.timer = setInterval(() => {
+      const ahead = ctx.currentTime + 0.3;
+      for (;;) {
+        const c = COMPILED[music.song];
+        if (music.idx >= c.ev.length) { music.t0 += c.len; music.song = (music.song + 1) % COMPILED.length; music.idx = 0; continue; }
+        const e = c.ev[music.idx], at = music.t0 + e.t;
+        if (at > ahead) break;
+        music.idx++;
+        if (at < ctx.currentTime - 0.05) continue;   // tab was asleep — skip, don't burst
+        if (e.k === 'mel') {
+          tone(e.f, at, Math.max(0.25, e.d * 1.4), { type: 'triangle', vol: 0.16, out: musicBus });
+          tone(e.f * 2, at, Math.max(0.2, e.d), { type: 'sine', vol: 0.04, out: musicBus });
+        } else if (e.k === 'bass') {
+          tone(e.f, at, e.d, { type: 'triangle', vol: 0.18, out: musicBus, attack: 0.01 });
+        } else {
+          noise(at, 0.09, { vol: e.v, freq: 8000, q: 5, out: musicBus });
+        }
+      }
+    }, 60);
+  }
+  function musicStop() {
+    if (!music) return;
+    clearInterval(music.timer); music = null;
+    const t = ctx.currentTime;
+    musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(Math.max(0.0001, musicBus.gain.value), t);
+    musicBus.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+  }
+  function musicUpdate() {
+    if (musicWanted && musicOn && ready()) musicStart(); else musicStop();
+  }
+  // Lower the music under big moments, then bring it back.
+  function duck(seconds) {
+    if (!music || !musicBus) return;
+    clearTimeout(duckTimer);
+    const t = ctx.currentTime;
+    musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(Math.max(0.0001, musicBus.gain.value), t);
+    musicBus.gain.exponentialRampToValueAtTime(0.06, t + 0.25);
+    if (seconds) duckTimer = setTimeout(unduck, seconds * 1000);
+  }
+  function unduck() {
+    if (!music || !musicBus) return;
+    const t = ctx.currentTime;
+    musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(Math.max(0.0001, musicBus.gain.value), t);
+    musicBus.gain.exponentialRampToValueAtTime(0.55, t + 1.2);
+  }
+
   // sleigh-bell shake
   function jingle(t, n = 6, gap = 0.07, vol = 0.18) {
     for (let i = 0; i < n; i++) {
@@ -717,8 +811,16 @@ const sfx = (() => {
     setMuted(m) {
       muted = m;
       try { localStorage.setItem('flipmatch.muted', m ? '1' : '0'); } catch { /* ignore */ }
-      if (m) api.tensionStop(); else init();
+      if (m) { api.tensionStop(); musicStop(); } else init();
     },
+    get musicOn() { return musicOn; },
+    setMusic(on) {
+      musicOn = on;
+      try { localStorage.setItem('flipmatch.music', on ? '1' : '0'); } catch { /* ignore */ }
+      if (on) init(); musicUpdate();
+    },
+    // music plays only while the game board is on screen
+    setMusicWanted(w) { musicWanted = w; musicUpdate(); },
     unlock: init,
     flip() {
       if (!ready()) return; const t = ctx.currentTime;
@@ -738,12 +840,14 @@ const sfx = (() => {
     },
     win() {
       if (!ready()) return; const t = ctx.currentTime;
+      duck(2.2);
       jingle(t, 8);
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => bell(f, t + 0.1 + i * 0.12, 1.2, 0.22));
     },
     // drumroll + rising tension while the player picks the 3rd jackpot card
     tensionStart() {
       if (!ready() || tension) return;
+      duck(0);
       const start = ctx.currentTime;
       const riser = ctx.createOscillator(), rg = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
       riser.type = 'sawtooth'; riser.frequency.setValueAtTime(110, start);
@@ -773,9 +877,11 @@ const sfx = (() => {
       const t = ctx.currentTime;
       rg.gain.cancelScheduledValues(t); rg.gain.setValueAtTime(rg.gain.value, t); rg.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
       riser.stop(t + 0.2); lfo.stop(t + 0.2);
+      duckTimer = setTimeout(unduck, 1500);   // jackpot/trombone will re-duck if they follow
     },
     jackpot() {
       if (!ready()) return; const t = ctx.currentTime;
+      duck(4.5);
       noise(t, 2.5, { vol: 0.35, freq: 6000, type: 'highpass' });            // cymbal crash
       tone(60, t, 0.6, { type: 'sine', vol: 0.6, to: 35 });                      // boom
       // brass fanfare: G C E G — C E G C chord
@@ -789,12 +895,14 @@ const sfx = (() => {
     },
     sadTrombone() {
       if (!ready()) return; const t = ctx.currentTime;
+      duck(2.8);
       [[311, 0, 0.35], [294, 0.4, 0.35], [277, 0.8, 0.35], [262, 1.2, 1.0]].forEach(([f, d, len]) => {
         tone(f, t + d, len, { type: 'sawtooth', vol: 0.09, to: d === 1.2 ? 240 : f * 0.98, attack: 0.04 });
       });
     },
     gameOver() {
       if (!ready()) return; const t = ctx.currentTime;
+      duck(3.5);
       // "We wish you a Merry Christmas" opening phrase on bells
       const G4 = 392, C5 = 523.25, D5 = 587.33, E5 = 659.25, B4 = 493.88, A4 = 440;
       [[G4, 0], [C5, .35], [C5, .52], [D5, .7], [C5, .87], [B4, 1.05], [A4, 1.4], [A4, 1.75]]
@@ -807,6 +915,12 @@ const sfx = (() => {
 
 // Browsers only allow audio after a tap — unlock on the first one.
 ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { if (!sfx.muted) sfx.unlock(); }, { capture: true, passive: true }));
+
+function renderMusicBtn() {
+  const b = $('#music-btn');
+  b.classList.toggle('off', !sfx.musicOn);
+  b.setAttribute('aria-label', sfx.musicOn ? 'Music on — tap to turn off' : 'Music off — tap to turn on');
+}
 
 function renderSoundBtn() {
   const b = $('#sound-btn');
@@ -849,6 +963,9 @@ $('#winners-back').addEventListener('click', () => {
 $('#export-csv').addEventListener('click', exportCSV);
 $('#sound-btn').addEventListener('click', () => { sfx.setMuted(!sfx.muted); renderSoundBtn(); if (!sfx.muted) sfx.flip(); });
 renderSoundBtn();
+$('#music-btn').addEventListener('click', () => { sfx.setMusic(!sfx.musicOn); renderMusicBtn(); });
+renderMusicBtn();
+sfx.setMusicWanted(!$('#game').hidden);
 $('#clear-winners').addEventListener('click', clearWinners);
 window.addEventListener('resize', layoutBoard);
 window.addEventListener('orientationchange', () => setTimeout(layoutBoard, 200));

@@ -100,7 +100,8 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
 }
 .top-actions { display: flex; gap: 6px; }
-#sound-btn { min-width: 40px; padding: 8px; }
+#sound-btn, #music-btn { min-width: 40px; padding: 8px; }
+#music-btn.off { opacity: .4; text-decoration: line-through; }
 .turn { display: flex; flex-direction: column; line-height: 1; }
 .turn-label { font-size: .7rem; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
 .turn-num { font-size: 1.8rem; font-weight: 800; }
