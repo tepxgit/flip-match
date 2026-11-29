@@ -348,6 +348,8 @@ function onCardTap(i) {
   if (!c || c.won || c.revealed || state.turn.flipped.includes(i)) return;
 
   state.turn.flipped.push(i);
+  if (state.turn.flipped.length === 3) sfx.tensionStop();
+  sfx.flip();
   if (navigator.vibrate) navigator.vibrate(15);
   save();
   renderBoard();
@@ -365,6 +367,7 @@ function evaluate() {
       if (a.type === 'prize') return resolve({ kind: 'win', type: 'prize', amount: a.amount, icon: a.icon });
       if (a.type === 'jackpot') {
         setStatus('⭐ Jackpot chance! Flip ONE more card', 'hot');
+        sfx.tensionStart();
         state.turn.flipped.forEach((i) => $('#board').children[i].classList.add('flash'));
         return;
       }
@@ -381,7 +384,14 @@ function resolve(outcome) {
   save();
   busy = true;
   // let the flip animation land before reacting
-  setTimeout(() => { busy = false; presentOutcome(); }, 550);
+  setTimeout(() => {
+    busy = false;
+    if (outcome.kind === 'win') (outcome.type === 'jackpot' ? sfx.jackpot : sfx.win)();
+    else if (outcome.bokya) sfx.bokya();
+    else if (outcome.nearJackpot) sfx.sadTrombone();
+    else sfx.miss();
+    presentOutcome();
+  }, 550);
 }
 
 function presentOutcome() {
@@ -450,7 +460,7 @@ function nextPlayer() {
   save();
   renderBoard();
   defaultStatus();
-  if (state.phase === 'over') showGameOver();
+  if (state.phase === 'over') { setTimeout(() => sfx.gameOver(), 300); showGameOver(); }
 }
 
 function showGameOver() {
@@ -516,6 +526,7 @@ function resumeGame() {
 }
 
 function confirmNewBoard() {
+  sfx.tensionStop();
   modal(`
     <h2>End this game?</h2>
     <p>The current board will be discarded. The winners list is kept.</p>
@@ -535,6 +546,7 @@ function confirmNewBoard() {
 }
 
 function undo() {
+  sfx.tensionStop();
   const prev = state.history.pop();
   if (!prev) return;
   clearTimeout(missTimer); busy = false;
@@ -650,6 +662,158 @@ async function requestWakeLock() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !$('#game').hidden) requestWakeLock(); });
 
+/* ---------------- sound effects (Web Audio, no files) ---------------- */
+
+const sfx = (() => {
+  let ctx = null, master = null, noiseBuf = null, tension = null;
+  let muted = false;
+  try { muted = localStorage.getItem('flipmatch.muted') === '1'; } catch { /* ignore */ }
+
+  function init() {
+    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return true; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    ctx = new AC();
+    master = ctx.createGain(); master.gain.value = 0.7; master.connect(ctx.destination);
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return true;
+  }
+  const ready = () => !muted && ctx && ctx.state === 'running';
+
+  function tone(freq, t, dur, { type = 'sine', vol = 0.3, to = null, attack = 0.005 } = {}) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function noise(t, dur, { vol = 0.3, freq = 3000, q = 1, type = 'bandpass', to = null } = {}) {
+    const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    src.buffer = noiseBuf; f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
+    if (to) f.frequency.exponentialRampToValueAtTime(to, t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(master); src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
+  }
+  // sleigh-bell shake
+  function jingle(t, n = 6, gap = 0.07, vol = 0.18) {
+    for (let i = 0; i < n; i++) {
+      noise(t + i * gap, 0.12, { vol, freq: 7000 + Math.random() * 2500, q: 6 });
+      tone(2600 + Math.random() * 900, t + i * gap, 0.15, { type: 'triangle', vol: vol * 0.35 });
+    }
+  }
+  // bell tone (two partials)
+  function bell(freq, t, dur = 1.2, vol = 0.25) {
+    tone(freq, t, dur, { type: 'sine', vol });
+    tone(freq * 2.76, t, dur * 0.5, { type: 'sine', vol: vol * 0.25 });
+    tone(freq * 5.4, t, dur * 0.25, { type: 'sine', vol: vol * 0.1 });
+  }
+
+  const api = {
+    get muted() { return muted; },
+    setMuted(m) {
+      muted = m;
+      try { localStorage.setItem('flipmatch.muted', m ? '1' : '0'); } catch { /* ignore */ }
+      if (m) api.tensionStop(); else init();
+    },
+    unlock: init,
+    flip() {
+      if (!ready()) return; const t = ctx.currentTime;
+      noise(t, 0.12, { vol: 0.35, freq: 1200, to: 4000, q: 0.8 });
+      tone(900, t + 0.02, 0.06, { type: 'triangle', vol: 0.08 });
+    },
+    miss() {
+      if (!ready()) return; const t = ctx.currentTime;
+      tone(330, t, 0.22, { type: 'square', vol: 0.09, to: 250 });
+      tone(247, t + 0.22, 0.35, { type: 'square', vol: 0.09, to: 165 });
+    },
+    bokya() {
+      if (!ready()) return; const t = ctx.currentTime;
+      tone(140, t, 0.5, { type: 'sine', vol: 0.5, to: 45 });
+      noise(t, 0.25, { vol: 0.4, freq: 300, type: 'lowpass' });
+      tone(220, t + 0.15, 0.5, { type: 'sawtooth', vol: 0.06, to: 110 });
+    },
+    win() {
+      if (!ready()) return; const t = ctx.currentTime;
+      jingle(t, 8);
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => bell(f, t + 0.1 + i * 0.12, 1.2, 0.22));
+    },
+    // drumroll + rising tension while the player picks the 3rd jackpot card
+    tensionStart() {
+      if (!ready() || tension) return;
+      const start = ctx.currentTime;
+      const riser = ctx.createOscillator(), rg = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+      riser.type = 'sawtooth'; riser.frequency.setValueAtTime(110, start);
+      riser.frequency.exponentialRampToValueAtTime(440, start + 12);
+      lfo.frequency.value = 7; lg.gain.value = 6; lfo.connect(lg).connect(riser.frequency);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
+      rg.gain.setValueAtTime(0.0001, start); rg.gain.exponentialRampToValueAtTime(0.06, start + 1.5);
+      rg.gain.linearRampToValueAtTime(0.12, start + 12);
+      riser.connect(lp).connect(rg).connect(master); riser.start(); lfo.start();
+      let next = start, i = 0;
+      const timer = setInterval(() => {
+        // schedule snare hits ~150ms ahead; roll speeds up over time
+        while (next < ctx.currentTime + 0.15) {
+          const el = next - start;
+          const gap = Math.max(0.045, 0.11 - el * 0.006);
+          noise(next, 0.08, { vol: 0.12 + Math.min(0.2, el * 0.015) + (i % 2 ? 0 : 0.05), freq: 1800, q: 0.7 });
+          if (i % 8 === 0) tone(70, next, 0.25, { type: 'sine', vol: 0.35, to: 40 });   // heartbeat kick
+          next += gap; i++;
+        }
+      }, 40);
+      tension = { riser, lfo, rg, timer };
+    },
+    tensionStop() {
+      if (!tension) return;
+      const { riser, lfo, rg, timer } = tension; tension = null;
+      clearInterval(timer);
+      const t = ctx.currentTime;
+      rg.gain.cancelScheduledValues(t); rg.gain.setValueAtTime(rg.gain.value, t); rg.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+      riser.stop(t + 0.2); lfo.stop(t + 0.2);
+    },
+    jackpot() {
+      if (!ready()) return; const t = ctx.currentTime;
+      noise(t, 2.5, { vol: 0.35, freq: 6000, type: 'highpass' });            // cymbal crash
+      tone(60, t, 0.6, { type: 'sine', vol: 0.6, to: 35 });                      // boom
+      // brass fanfare: G C E G — C E G C chord
+      const fan = [[392, 0], [523.25, 0.16], [659.25, 0.32], [783.99, 0.48]];
+      fan.forEach(([f, d]) => { tone(f, t + d, 0.3, { type: 'sawtooth', vol: 0.09 }); tone(f / 2, t + d, 0.3, { type: 'square', vol: 0.04 }); });
+      [523.25, 659.25, 783.99, 1046.5].forEach((f) => tone(f, t + 0.7, 1.8, { type: 'sawtooth', vol: 0.06, attack: 0.03 }));
+      tone(130.8, t + 0.7, 1.8, { type: 'square', vol: 0.07, attack: 0.03 });
+      jingle(t + 0.7, 18, 0.08, 0.2);
+      [1046.5, 1318.5, 1568, 2093].forEach((f, i) => bell(f, t + 1.0 + i * 0.1, 1.5, 0.15));
+      [1046.5, 1318.5, 1568, 2093, 1568, 2093].forEach((f, i) => bell(f, t + 2.0 + i * 0.08, 1.2, 0.1));
+    },
+    sadTrombone() {
+      if (!ready()) return; const t = ctx.currentTime;
+      [[311, 0, 0.35], [294, 0.4, 0.35], [277, 0.8, 0.35], [262, 1.2, 1.0]].forEach(([f, d, len]) => {
+        tone(f, t + d, len, { type: 'sawtooth', vol: 0.09, to: d === 1.2 ? 240 : f * 0.98, attack: 0.04 });
+      });
+    },
+    gameOver() {
+      if (!ready()) return; const t = ctx.currentTime;
+      // "We wish you a Merry Christmas" opening phrase on bells
+      const G4 = 392, C5 = 523.25, D5 = 587.33, E5 = 659.25, B4 = 493.88, A4 = 440;
+      [[G4, 0], [C5, .35], [C5, .52], [D5, .7], [C5, .87], [B4, 1.05], [A4, 1.4], [A4, 1.75]]
+        .forEach(([f, d]) => bell(f, t + d, 0.9, 0.22));
+      jingle(t + 1.9, 10);
+    },
+  };
+  return api;
+})();
+
+// Browsers only allow audio after a tap — unlock on the first one.
+['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { if (!sfx.muted) sfx.unlock(); }, { capture: true, passive: true }));
+
+function renderSoundBtn() {
+  const b = $('#sound-btn');
+  b.textContent = sfx.muted ? '🔇' : '🔊';
+  b.setAttribute('aria-label', sfx.muted ? 'Sound off — tap to turn on' : 'Sound on — tap to mute');
+}
+
 /* ---------------- snow ---------------- */
 
 (function makeSnow() {
@@ -683,6 +847,8 @@ $('#winners-back').addEventListener('click', () => {
   resumeGame();
 });
 $('#export-csv').addEventListener('click', exportCSV);
+$('#sound-btn').addEventListener('click', () => { sfx.setMuted(!sfx.muted); renderSoundBtn(); if (!sfx.muted) sfx.flip(); });
+renderSoundBtn();
 $('#clear-winners').addEventListener('click', clearWinners);
 window.addEventListener('resize', layoutBoard);
 window.addEventListener('orientationchange', () => setTimeout(layoutBoard, 200));
