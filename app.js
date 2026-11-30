@@ -11,7 +11,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v15';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v16';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HISTORY_MAX = 30;
@@ -59,11 +59,12 @@ function save() {
 
 /* ---------------- helpers ---------------- */
 
-// Match key: every prize pair / jackpot set is unique (own picture).
-const keyOf = (c) => (c.type === 'bokya' ? 'bokya' : c.set != null ? `set:${c.set}` : `${c.type}:${c.amount}`);
+// Match key: cards of the same kind and amount always match each other
+// (two 300 jackpot sets = six interchangeable 300 cards), so what you see is what matches.
+const keyOf = (c) => (c.type === 'bokya' ? 'bokya' : `${c.type}:${c.amount}`);
 const groupOf = (c) => `${c.type}:${c.amount}`;   // for the "left" chips
 const PRIZE_ICONS = ['🎅', '⛄', '🦌', '🔔', '🧦', '🍪', '🎀', '🕯️', '🧸', '🍭', '🎄', '🛷', '🧤', '🥛', '🎶', '🍬', '🎺', '🤶', '🧣', '🥧', '🍫', '🎻', '🪅', '🏠'];
-const JACKPOT_ICONS = ['⭐', '👑', '💎', '🏆', '🌟', '💰', '🎖️', '🔮'];
+const JACKPOT_ICONS = ['⭐', '👑', '💎', '🏆', '💰', '🎖️', '🔮', '🎊'];
 const isPrizeLike = (c) => c.type === 'prize' || c.type === 'jackpot';
 
 function secureRandomInt(max) {
@@ -85,21 +86,23 @@ function shuffle(arr) {
 function buildDeck(cfg) {
   const deck = [];
   let set = 0;
-  // Give every pair / jackpot set its own picture. If we run out, add a number (🎅2).
+  // Give every amount its own picture (all cards of one amount share it). If we run out, add a number (🎅2).
   const iconPicker = (list) => {
     const pool = shuffle([...list]); let n = 0;
     return () => { const ic = pool[n % pool.length]; const round = Math.floor(n / pool.length); n++; return round ? ic + (round + 1) : ic; };
   };
   const prizeIcon = iconPicker(PRIZE_ICONS), jpIcon = iconPicker(JACKPOT_ICONS);
   cfg.prizes.forEach((p) => {
+    const icon = prizeIcon();
     for (let k = 0; k < p.pairs; k++) {
-      const icon = prizeIcon(); set++;
+      set++;
       for (let i = 0; i < 2; i++) deck.push({ type: 'prize', amount: p.amount, set, icon, won: false });
     }
   });
   cfg.jackpots.forEach((j) => {
+    const icon = jpIcon();
     for (let k = 0; k < j.count; k++) {
-      const icon = jpIcon(); set++;
+      set++;
       for (let i = 0; i < 3; i++) deck.push({ type: 'jackpot', amount: j.amount, set, icon, won: false });
     }
   });
