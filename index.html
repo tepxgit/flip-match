@@ -96,6 +96,14 @@
         </label>
       </div>
 
+      <div class="panel">
+        <h2>Screen</h2>
+        <label class="check-field">
+          <input type="checkbox" id="lock-landscape">
+          <span><b>Lock to landscape</b><br><small>Keeps the board sideways during the game. On Android it locks the rotation (in full screen or the installed app). Where the phone can't lock it (iPhone), the game asks players to turn the phone sideways and waits until they do.</small></span>
+        </label>
+      </div>
+
       <div class="panel fs-only">
         <h2>Display</h2>
         <label class="check-field">
@@ -171,6 +179,11 @@
   </section>
 
   <!-- ============ MODALS ============ -->
+  <div class="rotate-hint" id="rotate-hint" aria-live="polite">
+    <div class="rotate-ico">📱</div>
+    <p>Turn your phone sideways</p>
+    <small>This game is set to landscape</small>
+  </div>
   <div class="modal" id="modal" hidden>
     <div class="modal-card" id="modal-card"></div>
   </div>

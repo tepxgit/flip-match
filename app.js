@@ -11,7 +11,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v18';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v19';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HANDOFF_DELAY = 1500;   // ms the board stays locked when a new player's turn starts
@@ -33,7 +33,8 @@ const defaultConfig = () => ({
   turnLimit: 0,
   showClock: true,
   bokyaStay: false,
-  matchMode: 'pair',      // 'pair': every pair has its own picture | 'amount': all cards of an amount share one picture
+  matchMode: 'pair',
+  lockLandscape: false,      // 'pair': every pair has its own picture | 'amount': all cards of an amount share one picture
 });
 
 let state = load() || {
@@ -132,6 +133,9 @@ function pushHistory() {
 function show(id) {
   ['setup', 'game', 'winners'].forEach((s) => { $('#' + s).hidden = s !== id; });
   if (id === 'game') { layoutBoard(); requestWakeLock(); }
+  document.documentElement.classList.toggle('in-game', id === 'game');
+  document.documentElement.classList.toggle('want-landscape', id === 'game' && !!state.config?.lockLandscape);
+  if (id === 'game') orientationLock(); else orientationUnlock();
   if (typeof sfx !== 'undefined') sfx.setMusicWanted(id === 'game');
 }
 
@@ -175,6 +179,7 @@ function renderSetup() {
   $('#show-clock').checked = cfg.showClock !== false;
   $('#bokya-stay').checked = !!cfg.bokyaStay;
   $('#match-mode').value = cfg.matchMode || 'pair';
+  $('#lock-landscape').checked = !!cfg.lockLandscape;
   renderEmptyNotes();
   updateSummary();
 }
@@ -217,7 +222,8 @@ function readSetup() {
   const turnLimit = Number($('#turn-limit').value) || 0;
   const showClock = $('#show-clock').checked;
   const matchMode = $('#match-mode').value === 'amount' ? 'amount' : 'pair';
-  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay, fullscreenOnStart, turnLimit, showClock, matchMode }, errors: [...new Set(errors)] };
+  const lockLandscape = $('#lock-landscape').checked;
+  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay, fullscreenOnStart, turnLimit, showClock, matchMode, lockLandscape }, errors: [...new Set(errors)] };
 }
 
 function updateSummary() {
@@ -373,7 +379,7 @@ function defaultStatus() {
 /* ---------------- turn logic ---------------- */
 
 function onCardTap(i) {
-  if (busy || state.phase !== 'playing' || state.turn.outcome || Date.now() < handoffUntil) return;
+  if (busy || state.phase !== 'playing' || state.turn.outcome || Date.now() < handoffUntil || rotateHintShowing()) return;
   const c = state.cards[i];
   if (!c || c.won || c.revealed || state.turn.flipped.includes(i)) return;
 
@@ -1100,7 +1106,7 @@ let turnLeft = 0, lastTickSec = null, lastFrame = Date.now();
 function resetTurnTimer() { turnLeft = (state.config?.turnLimit || 0) * 1000; lastTickSec = null; }
 function turnTimerRunning() {
   return state.phase === 'playing' && (state.config?.turnLimit || 0) > 0 && !$('#game').hidden &&
-    !state.turn.outcome && !busy && Date.now() >= handoffUntil && $('#modal').hidden;
+    !state.turn.outcome && !busy && Date.now() >= handoffUntil && $('#modal').hidden && !rotateHintShowing();
 }
 setInterval(() => {
   const now = Date.now(), dt = now - lastFrame; lastFrame = now;
@@ -1177,6 +1183,20 @@ const fullscreen = (() => {
   return api;
 })();
 
+/* ---------------- landscape lock ---------------- */
+
+// Android Chrome (full screen or installed app) can truly lock the rotation.
+// Where the browser can't (iPhone Safari, normal browser tab), a "turn your phone sideways"
+// screen covers the board while it's held upright, and the turn timer waits.
+function orientationLock() {
+  if (!state.config?.lockLandscape) return;
+  try { const r = screen.orientation?.lock?.('landscape'); if (r && r.catch) r.catch(() => {}); } catch { /* not supported */ }
+}
+function orientationUnlock() {
+  try { screen.orientation?.unlock?.(); } catch { /* not supported */ }
+}
+const rotateHintShowing = () => getComputedStyle($('#rotate-hint')).display !== 'none';
+
 /* ---------------- wire up ---------------- */
 
 $('#add-prize').addEventListener('click', () => { $('#prize-rows').appendChild(cfgRow('prize')); renderEmptyNotes(); updateSummary(); });
@@ -1211,6 +1231,7 @@ window.addEventListener('resize', layoutBoard);
 document.querySelectorAll('.fs-toggle').forEach((b) => b.addEventListener('click', () => fullscreen.toggle()));
 ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => {
   document.documentElement.classList.toggle('is-fullscreen', fullscreen.active());
+  if (fullscreen.active() && !$('#game').hidden) orientationLock();   // lock only works once full screen
   document.querySelectorAll('.fs-toggle').forEach((b) => b.setAttribute('aria-label', fullscreen.active() ? 'Exit full screen' : 'Full screen'));
   setTimeout(layoutBoard, 150);
 }));

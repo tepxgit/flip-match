@@ -236,3 +236,14 @@ select { width: 100%; font: inherit; font-size: 1rem; color: var(--text); backgr
 .screen, .modal { position: relative; z-index: 2; }
 .modal { position: fixed; z-index: 50; }
 @media (prefers-reduced-motion: reduce) { .snow, .lights { animation: none; display: none; } }
+
+/* landscape lock: shown only in the game, held upright, on a touch screen */
+.rotate-hint { display: none; position: fixed; inset: 0; z-index: 60; background: #0b2418; color: #fff;
+  flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 24px; }
+.rotate-hint p { font-size: 1.5rem; font-weight: 800; margin: 0; }
+.rotate-hint small { opacity: .7; }
+.rotate-ico { font-size: 4.5rem; animation: rotate-phone 1.6s ease-in-out infinite; }
+@keyframes rotate-phone { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+@media (orientation: portrait) and (pointer: coarse) {
+  .want-landscape .rotate-hint { display: flex; }
+}
