@@ -175,6 +175,8 @@ select { width: 100%; font: inherit; font-size: 1rem; color: var(--text); backgr
 .card.revealed .front { opacity: .6; }
 .card.won::after { content: none; }
 .card.locked { cursor: default; }
+.board.handoff { opacity: .55; pointer-events: none; transition: opacity .2s; }
+.board { transition: opacity .2s; }
 .card.picked .front { outline: 4px solid #fff; outline-offset: -4px; }
 .card.flash .front { animation: glow 1s ease-in-out infinite; }
 

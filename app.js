@@ -11,9 +11,10 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v16';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v17';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
+const HANDOFF_DELAY = 1500;   // ms the board stays locked when a new player's turn starts
 const HISTORY_MAX = 30;
 
 const $ = (sel) => document.querySelector(sel);
@@ -46,6 +47,7 @@ let state = load() || {
 
 let busy = false;          // blocks taps during animations / delays
 let missTimer = null;
+let handoffUntil = 0, handoffTimer = null;   // short pause between players so a stray tap can't flip a card
 
 function load() {
   try {
@@ -360,7 +362,7 @@ function defaultStatus() {
 /* ---------------- turn logic ---------------- */
 
 function onCardTap(i) {
-  if (busy || state.phase !== 'playing' || state.turn.outcome) return;
+  if (busy || state.phase !== 'playing' || state.turn.outcome || Date.now() < handoffUntil) return;
   const c = state.cards[i];
   if (!c || c.won || c.revealed || state.turn.flipped.includes(i)) return;
 
@@ -483,6 +485,22 @@ function nextPlayer() {
   renderBoard();
   defaultStatus();
   if (state.phase === 'over') { setTimeout(() => sfx.gameOver(), 300); showGameOver(); }
+  else startHandoff();
+}
+
+// Lock the board briefly when a new player's turn starts.
+function startHandoff() {
+  handoffUntil = Date.now() + HANDOFF_DELAY;
+  $('#board').classList.add('handoff');
+  setStatus(`Player #${state.player} — get ready…`);
+  clearTimeout(handoffTimer);
+  handoffTimer = setTimeout(endHandoff, HANDOFF_DELAY);
+}
+function endHandoff() {
+  clearTimeout(handoffTimer);
+  handoffUntil = 0;
+  $('#board').classList.remove('handoff');
+  if (state.phase === 'playing' && !state.turn.outcome) defaultStatus();
 }
 
 function showGameOver() {
@@ -559,7 +577,7 @@ function confirmNewBoard() {
     <button class="btn ghost" data-act="no">Cancel</button>`, '', {
     yes: () => {
       closeModal();
-      clearTimeout(missTimer); busy = false;
+      clearTimeout(missTimer); busy = false; endHandoff();
       if (state.phase === 'playing') finishRound(false);
       state.phase = 'setup';
       state.turn = { flipped: [], outcome: null };
@@ -575,7 +593,7 @@ function undo() {
   sfx.tensionStop();
   const prev = state.history.pop();
   if (!prev) return;
-  clearTimeout(missTimer); busy = false;
+  clearTimeout(missTimer); busy = false; endHandoff();
   if (state.phase === 'over' && state.rounds?.length) state.rounds.pop();   // un-finish the round
   Object.assign(state, prev);
   state.turn = { flipped: [], outcome: null };
@@ -1071,7 +1089,7 @@ let turnLeft = 0, lastTickSec = null, lastFrame = Date.now();
 function resetTurnTimer() { turnLeft = (state.config?.turnLimit || 0) * 1000; lastTickSec = null; }
 function turnTimerRunning() {
   return state.phase === 'playing' && (state.config?.turnLimit || 0) > 0 && !$('#game').hidden &&
-    !state.turn.outcome && !busy && $('#modal').hidden;
+    !state.turn.outcome && !busy && Date.now() >= handoffUntil && $('#modal').hidden;
 }
 setInterval(() => {
   const now = Date.now(), dt = now - lastFrame; lastFrame = now;
