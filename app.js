@@ -11,7 +11,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v17';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v18';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HANDOFF_DELAY = 1500;   // ms the board stays locked when a new player's turn starts
@@ -33,6 +33,7 @@ const defaultConfig = () => ({
   turnLimit: 0,
   showClock: true,
   bokyaStay: false,
+  matchMode: 'pair',      // 'pair': every pair has its own picture | 'amount': all cards of an amount share one picture
 });
 
 let state = load() || {
@@ -61,9 +62,13 @@ function save() {
 
 /* ---------------- helpers ---------------- */
 
-// Match key: cards of the same kind and amount always match each other
-// (two 300 jackpot sets = six interchangeable 300 cards), so what you see is what matches.
-const keyOf = (c) => (c.type === 'bokya' ? 'bokya' : `${c.type}:${c.amount}`);
+// Match key depends on the picture mode, so what you see is always what matches:
+//  'pair'   — every pair / jackpot set has its own picture and only matches itself.
+//  'amount' — cards of the same kind and amount share a picture and all match each other.
+// Games saved before the option existed used 'amount'.
+const amountMode = () => (state.config?.matchMode || 'amount') === 'amount';
+const keyOf = (c) => (c.type === 'bokya' ? 'bokya'
+  : amountMode() || c.set == null ? `${c.type}:${c.amount}` : `set:${c.set}`);
 const groupOf = (c) => `${c.type}:${c.amount}`;   // for the "left" chips
 const PRIZE_ICONS = ['🎅', '⛄', '🦌', '🔔', '🧦', '🍪', '🎀', '🕯️', '🧸', '🍭', '🎄', '🛷', '🧤', '🥛', '🎶', '🍬', '🎺', '🤶', '🧣', '🥧', '🍫', '🎻', '🪅', '🏠'];
 const JACKPOT_ICONS = ['⭐', '👑', '💎', '🏆', '💰', '🎖️', '🔮', '🎊'];
@@ -88,22 +93,26 @@ function shuffle(arr) {
 function buildDeck(cfg) {
   const deck = [];
   let set = 0;
-  // Give every amount its own picture (all cards of one amount share it). If we run out, add a number (🎅2).
+  // 'pair' mode: every pair / jackpot set gets its own picture. 'amount' mode: one picture per amount.
+  // If we run out of pictures, add a number (🎅2).
+  const perAmount = cfg.matchMode === 'amount';
   const iconPicker = (list) => {
     const pool = shuffle([...list]); let n = 0;
     return () => { const ic = pool[n % pool.length]; const round = Math.floor(n / pool.length); n++; return round ? ic + (round + 1) : ic; };
   };
   const prizeIcon = iconPicker(PRIZE_ICONS), jpIcon = iconPicker(JACKPOT_ICONS);
   cfg.prizes.forEach((p) => {
-    const icon = prizeIcon();
+    let icon = prizeIcon();
     for (let k = 0; k < p.pairs; k++) {
+      if (k && !perAmount) icon = prizeIcon();
       set++;
       for (let i = 0; i < 2; i++) deck.push({ type: 'prize', amount: p.amount, set, icon, won: false });
     }
   });
   cfg.jackpots.forEach((j) => {
-    const icon = jpIcon();
+    let icon = jpIcon();
     for (let k = 0; k < j.count; k++) {
+      if (k && !perAmount) icon = jpIcon();
       set++;
       for (let i = 0; i < 3; i++) deck.push({ type: 'jackpot', amount: j.amount, set, icon, won: false });
     }
@@ -165,6 +174,7 @@ function renderSetup() {
   $('#turn-limit').value = String(cfg.turnLimit || 0);
   $('#show-clock').checked = cfg.showClock !== false;
   $('#bokya-stay').checked = !!cfg.bokyaStay;
+  $('#match-mode').value = cfg.matchMode || 'pair';
   renderEmptyNotes();
   updateSummary();
 }
@@ -206,7 +216,8 @@ function readSetup() {
   const fullscreenOnStart = $('#fs-on-start').checked;
   const turnLimit = Number($('#turn-limit').value) || 0;
   const showClock = $('#show-clock').checked;
-  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay, fullscreenOnStart, turnLimit, showClock }, errors: [...new Set(errors)] };
+  const matchMode = $('#match-mode').value === 'amount' ? 'amount' : 'pair';
+  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay, fullscreenOnStart, turnLimit, showClock, matchMode }, errors: [...new Set(errors)] };
 }
 
 function updateSummary() {
