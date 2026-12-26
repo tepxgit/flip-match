@@ -6,14 +6,15 @@ Memory-match prize game for a line of players on one phone or tablet. Pure HTML/
 - Every prize pair and jackpot set has its own picture (🎅, ⛄, 🦌…). Cards only match their own twins, even if the amount is the same.
 - **Minor prize:** flip the 2 cards with the same picture → win it.
 - **Jackpot:** flip 2 cards of the same jackpot set → get a 3rd flip. 3rd card also from that set → win it.
+- **ASIM (🍋, optional):** flip any 2 ASIM cards → win the amount. Eating the sour item happens in person; the app doesn't track it.
 - **Bokya (🪨):** decoy cards that never win. Flipping them just wastes the turn (a Bokya pair is a normal miss).
   - Optional (setup checkbox): **Bokya stay face-up once picked**, even when not a pair.
 - Anything else is a miss: cards stay up for 2 seconds, flip back, next player.
-- Winners type their name; won cards stay face-up and out of play.
+- Winners type their name (optional: turn off "Ask winners for their name" and wins are listed as "Player #5", already marked Paid); won cards stay face-up and out of play.
 - Game ends when every prize and jackpot is won (or the host ends it).
 
 ## Host
-- **Setup:** prize rows (amount + pairs), jackpot rows (amount + how many), Bokya count, optional PIN.
+- **Setup:** prize rows (amount + pairs), jackpot rows (amount + how many), optional ASIM cards (amount + pairs), Bokya count, optional PIN.
 - **☰ Host** button (PIN-protected): winners & payouts, undo last turn, peek at board, end game / new board.
 - **Winners list:** edit names, tick **Paid**, export CSV. Kept across games until you clear it.
 - Everything is saved on the device, so refreshing or closing the browser doesn't lose the game.

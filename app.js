@@ -6,12 +6,14 @@
    - Minor prize: flip 2 cards of the same amount → win.
    - Jackpot: flip 2 cards of the same jackpot → get a 3rd flip;
      3rd card also that jackpot → win.
+   - ASIM (optional): flip any 2 ASIM cards → win (eating the sour item
+     happens in person, the app doesn't track it).
    - Bokya: decoy cards. They never win; a Bokya pair is just a miss.
    - Anything else → miss, cards flip back, next player.
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v19';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v20';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HANDOFF_DELAY = 1500;   // ms the board stays locked when a new player's turn starts
@@ -26,7 +28,9 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const defaultConfig = () => ({
   prizes: [{ amount: 20, pairs: 4 }, { amount: 50, pairs: 2 }, { amount: 100, pairs: 1 }],
   jackpots: [{ amount: 1000, count: 1 }],
+  asim: { on: false, amount: 100, pairs: 1 },   // sour challenge cards
   bokya: 4,
+  askNames: true,            // false: winners claim on the spot, recorded as "Player #N" and already paid
   pin: '',
   showNumbers: false,
   fullscreenOnStart: true,
@@ -68,12 +72,15 @@ function save() {
 //  'amount' — cards of the same kind and amount share a picture and all match each other.
 // Games saved before the option existed used 'amount'.
 const amountMode = () => (state.config?.matchMode || 'amount') === 'amount';
-const keyOf = (c) => (c.type === 'bokya' ? 'bokya'
+const keyOf = (c) => (c.type === 'bokya' || c.type === 'asim' ? c.type   // any ASIM matches any other ASIM
   : amountMode() || c.set == null ? `${c.type}:${c.amount}` : `set:${c.set}`);
 const groupOf = (c) => `${c.type}:${c.amount}`;   // for the "left" chips
 const PRIZE_ICONS = ['🎅', '⛄', '🦌', '🔔', '🧦', '🍪', '🎀', '🕯️', '🧸', '🍭', '🎄', '🛷', '🧤', '🥛', '🎶', '🍬', '🎺', '🤶', '🧣', '🥧', '🍫', '🎻', '🪅', '🏠'];
 const JACKPOT_ICONS = ['⭐', '👑', '💎', '🏆', '💰', '🎖️', '🔮', '🎊'];
-const isPrizeLike = (c) => c.type === 'prize' || c.type === 'jackpot';
+const ASIM_ICON = '🍋';
+const isPrizeLike = (c) => c.type === 'prize' || c.type === 'jackpot' || c.type === 'asim';
+const asimPairs = (cfg) => (cfg?.asim?.on ? cfg.asim.pairs : 0);   // games saved before ASIM have no cfg.asim
+const typeName = (t) => ({ jackpot: '★ Jackpot', asim: `${ASIM_ICON} ASIM` }[t] || 'Prize');
 
 function secureRandomInt(max) {
   // unbiased integer in [0, max)
@@ -118,6 +125,7 @@ function buildDeck(cfg) {
       for (let i = 0; i < 3; i++) deck.push({ type: 'jackpot', amount: j.amount, set, icon, won: false });
     }
   });
+  for (let i = 0; i < asimPairs(cfg) * 2; i++) deck.push({ type: 'asim', amount: cfg.asim.amount, icon: ASIM_ICON, won: false });
   for (let i = 0; i < cfg.bokya; i++) deck.push({ type: 'bokya', amount: 0, won: false });
   return shuffle(deck);
 }
@@ -171,8 +179,13 @@ function renderSetup() {
   pr.innerHTML = ''; jr.innerHTML = '';
   cfg.prizes.forEach((p) => pr.appendChild(cfgRow('prize', p.amount, p.pairs)));
   cfg.jackpots.forEach((j) => jr.appendChild(cfgRow('jackpot', j.amount, j.count)));
+  const asim = cfg.asim || defaultConfig().asim;
+  $('#asim-on').checked = !!asim.on;
+  $('#asim-amount').value = asim.amount || '';
+  $('#asim-pairs').value = asim.pairs || '';
   $('#bokya').value = cfg.bokya;
   $('#pin').value = cfg.pin || '';
+  $('#ask-names').checked = cfg.askNames !== false;
   $('#show-numbers').checked = !!cfg.showNumbers;
   $('#fs-on-start').checked = cfg.fullscreenOnStart !== false;
   $('#turn-limit').value = String(cfg.turnLimit || 0);
@@ -204,6 +217,11 @@ function readSetup() {
     if (!Number.isInteger(count) || count < 1) errors.push('Jackpot count must be a whole number of 1 or more.');
     return { amount, count };
   });
+  const asim = { on: $('#asim-on').checked, amount: Number($('#asim-amount').value), pairs: Number($('#asim-pairs').value) };
+  if (asim.on) {
+    if (!(asim.amount > 0)) errors.push('ASIM needs an amount above 0.');
+    if (!Number.isInteger(asim.pairs) || asim.pairs < 1) errors.push('ASIM pairs must be a whole number of 1 or more.');
+  }
   const bokyaRaw = $('#bokya').value.trim();
   const bokya = bokyaRaw === '' ? 0 : Number(bokyaRaw);
   if (!Number.isInteger(bokya) || bokya < 0) errors.push('Bokya must be a whole number (0 or more).');
@@ -211,11 +229,12 @@ function readSetup() {
   const dupe = (list) => new Set(list.map((x) => x.amount)).size !== list.length;
   if (dupe(prizes)) errors.push('Two minor-prize rows have the same amount — combine them into one row.');
   if (dupe(jackpots)) errors.push('Two jackpot rows have the same amount — combine them into one row.');
-  if (!prizes.length && !jackpots.length) errors.push('Add at least one minor prize or jackpot.');
+  if (!prizes.length && !jackpots.length && !asim.on) errors.push('Add at least one minor prize, jackpot or ASIM pair.');
 
   const pin = $('#pin').value.trim();
   if (pin && !/^\d{1,8}$/.test(pin)) errors.push('PIN must be numbers only.');
 
+  const askNames = $('#ask-names').checked;
   const showNumbers = $('#show-numbers').checked;
   const bokyaStay = $('#bokya-stay').checked;
   const fullscreenOnStart = $('#fs-on-start').checked;
@@ -223,7 +242,7 @@ function readSetup() {
   const showClock = $('#show-clock').checked;
   const matchMode = $('#match-mode').value === 'amount' ? 'amount' : 'pair';
   const lockLandscape = $('#lock-landscape').checked;
-  return { cfg: { prizes, jackpots, bokya, pin, showNumbers, bokyaStay, fullscreenOnStart, turnLimit, showClock, matchMode, lockLandscape }, errors: [...new Set(errors)] };
+  return { cfg: { prizes, jackpots, asim, bokya, askNames, pin, showNumbers, bokyaStay, fullscreenOnStart, turnLimit, showClock, matchMode, lockLandscape }, errors: [...new Set(errors)] };
 }
 
 function updateSummary() {
@@ -231,10 +250,14 @@ function updateSummary() {
   const prizeCards = cfg.prizes.reduce((s, p) => s + (p.pairs > 0 ? p.pairs * 2 : 0), 0);
   const jpCards = cfg.jackpots.reduce((s, j) => s + (j.count > 0 ? j.count * 3 : 0), 0);
   const bokya = cfg.bokya > 0 ? cfg.bokya : 0;
-  const total = prizeCards + jpCards + bokya;
+  const asimP = Math.max(0, asimPairs(cfg));
+  const asimCards = asimP * 2, asimTotal = asimP * cfg.asim.amount;
+  $('#asim-fields').hidden = !cfg.asim.on;
+  $('#asim-total').textContent = fmt(asimTotal);
+  const total = prizeCards + jpCards + asimCards + bokya;
   const minorTotal = cfg.prizes.reduce((s, p) => s + (p.amount * p.pairs || 0), 0);
   const jpTotal = cfg.jackpots.reduce((s, j) => s + (j.amount * j.count || 0), 0);
-  const payout = minorTotal + jpTotal;
+  const payout = minorTotal + jpTotal + asimTotal;
 
   // per-row subtotal: amount × count
   document.querySelectorAll('.cfg-row').forEach((row) => {
@@ -251,9 +274,10 @@ function updateSummary() {
     <div class="pay-grid">
       <div class="pay"><div class="l">Minor prizes</div><div class="v">${fmt(minorTotal)}</div></div>
       <div class="pay jp"><div class="l">Jackpots</div><div class="v">${fmt(jpTotal)}</div></div>
+      ${cfg.asim.on ? `<div class="pay asim"><div class="l">ASIM ${ASIM_ICON}</div><div class="v">${fmt(asimTotal)}</div></div>` : ''}
       <div class="pay grand"><div class="l">Total prize amount</div><div class="v">${fmt(payout)}</div></div>
     </div>
-    <div class="cards-line">Total cards: <b>${total}</b> &nbsp;·&nbsp; prize ${prizeCards} · jackpot ${jpCards} · bokya ${bokya}</div>`;
+    <div class="cards-line">Total cards: <b>${total}</b> &nbsp;·&nbsp; prize ${prizeCards} · jackpot ${jpCards}${cfg.asim.on ? ` · ASIM ${asimCards}` : ''} · bokya ${bokya}</div>`;
 }
 
 function startGame() {
@@ -295,6 +319,7 @@ function cardHTML(c, i) {
   let front;
   if (c.type === 'bokya') front = `<div class="face front bokya"><div class="ico">🪨</div><div class="kind">Bokya</div></div>`;
   else if (c.type === 'jackpot') front = `<div class="face front jackpot"><div class="ico">${c.icon || '⭐'}</div><div class="kind">Jackpot</div><div class="amt">${fmt(c.amount)}</div></div>`;
+  else if (c.type === 'asim') front = `<div class="face front asim"><div class="ico">${ASIM_ICON}</div><div class="kind">ASIM</div><div class="amt">${fmt(c.amount)}</div></div>`;
   else front = `<div class="face front prize"><div class="ico">${c.icon || '🎁'}</div><div class="kind">Prize</div><div class="amt">${fmt(c.amount)}</div></div>`;
   return `<button type="button" class="card" data-i="${i}" aria-label="Card ${i + 1}">
     <div class="card-inner">
@@ -318,7 +343,7 @@ function renderBoard(rebuild) {
     el.classList.toggle('revealed', !!c.revealed);
     el.classList.toggle('picked', flipped.has(i));
     el.classList.toggle('locked', up);
-    el.setAttribute('aria-label', up ? `Card ${i + 1}: ${c.type === 'bokya' ? 'Bokya' : c.type + ' ' + c.amount}` : `Card ${i + 1}, face down`);
+    el.setAttribute('aria-label', up ? `Card ${i + 1}: ${c.type === 'bokya' ? 'Bokya' : (c.type === 'asim' ? 'ASIM' : c.type) + ' ' + c.amount}` : `Card ${i + 1}, face down`);
   });
   $('#player-num').textContent = '#' + state.player;
   renderRemaining();
@@ -334,12 +359,13 @@ function renderRemaining() {
     g.total++; if (!c.won) g.left++;
   });
   const per = (t) => (t === 'jackpot' ? 3 : 2);
+  const rank = { jackpot: 0, prize: 1, asim: 2 };
   const chips = [...groups.values()]
-    .sort((a, b) => (a.type === b.type ? b.amount - a.amount : a.type === 'jackpot' ? -1 : 1))
+    .sort((a, b) => rank[a.type] - rank[b.type] || b.amount - a.amount)
     .map((g) => {
       const leftSets = g.left / per(g.type), totalSets = g.total / per(g.type);
-      const label = g.type === 'jackpot' ? `★ ${fmt(g.amount)}` : fmt(g.amount);
-      return `<span class="chip ${g.type === 'jackpot' ? 'jp' : ''} ${leftSets === 0 ? 'done' : ''}">${label} · ${leftSets}/${totalSets} left</span>`;
+      const label = g.type === 'jackpot' ? `★ ${fmt(g.amount)}` : g.type === 'asim' ? `${ASIM_ICON} ${fmt(g.amount)}` : fmt(g.amount);
+      return `<span class="chip ${g.type === 'jackpot' ? 'jp' : g.type === 'asim' ? 'asim' : ''} ${leftSets === 0 ? 'done' : ''}">${label} · ${leftSets}/${totalSets} left</span>`;
     });
   $('#remaining').innerHTML = chips.join('');
 }
@@ -403,6 +429,7 @@ function evaluate() {
     if (a.type === 'bokya' && b.type === 'bokya') return resolve({ kind: 'miss', bokya: true });
     if (keyOf(a) === keyOf(b)) {
       if (a.type === 'prize') return resolve({ kind: 'win', type: 'prize', amount: a.amount, icon: a.icon });
+      if (a.type === 'asim') return resolve({ kind: 'win', type: 'asim', amount: a.amount, icon: ASIM_ICON });
       if (a.type === 'jackpot') {
         setStatus('⭐ Jackpot chance! Flip ONE more card', 'hot');
         sfx.tensionStart();
@@ -450,35 +477,38 @@ function presentOutcome() {
 
   if (o.kind === 'win') {
     const jp = o.type === 'jackpot';
+    const askNames = state.config?.askNames !== false;
     setStatus(jp ? '⭐ JACKPOT! ⭐' : '🎁 Match!', 'good');
     if (navigator.vibrate) navigator.vibrate(jp ? [100, 50, 100, 50, 300] : [60, 40, 120]);
     modal(`
       <div class="emoji">${o.icon || (jp ? '🌟' : '🎁')}</div>
-      <h2>${jp ? 'JACKPOT!' : 'Merry Christmas!'}</h2>
+      <h2>${jp ? 'JACKPOT!' : o.type === 'asim' ? 'ASIM match!' : 'Merry Christmas!'}</h2>
       <div class="big-amt">${fmt(o.amount)}</div>
-      <p>Enter your name so you can collect your prize.</p>
+      ${askNames ? `<p>Enter your name so you can collect your prize.</p>
       <input type="text" id="winner-name" maxlength="40" autocomplete="off" autocapitalize="words" placeholder="Your name">
-      <div class="err" id="name-err"></div>
-      <button class="btn ${jp ? 'gold' : 'primary'}" data-act="save">Save my name</button>`, jp ? 'jackpot' : 'win', {
+      <div class="err" id="name-err"></div>` : `<p>Player #${state.player}, claim your prize now!</p>`}
+      <button class="btn ${jp ? 'gold' : 'primary'}" data-act="save">${askNames ? 'Save my name' : 'Prize claimed — next player'}</button>`, jp ? 'jackpot' : 'win', {
       save: () => {
+        if (!askNames) { closeModal(); recordWin(`Player #${state.player}`, o, true); return; }
         const name = $('#winner-name').value.trim();
         if (!name) { $('#name-err').textContent = 'Please type your name.'; $('#winner-name').focus(); return; }
+        closeModal();   // before recordWin, which may open the game-over message
         recordWin(name, o);
-        closeModal();
       },
     });
+    if (!askNames) return;
     const input = $('#winner-name');
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('[data-act="save"]').click(); });
     setTimeout(() => input.focus(), 350);
   }
 }
 
-function recordWin(name, o) {
+function recordWin(name, o, paid = false) {
   pushHistory();
   state.turn.flipped.forEach((i) => { state.cards[i].won = true; });
   state.winners.push({
     id: Date.now().toString(36) + secureRandomInt(1e6).toString(36),
-    name, type: o.type, amount: o.amount, time: new Date().toISOString(), paid: false,
+    name, type: o.type, amount: o.amount, time: new Date().toISOString(), paid,
   });
   nextPlayer();
 }
@@ -663,7 +693,7 @@ function renderWinners() {
     return `<div class="win-row ${x.paid ? 'paid' : ''}" data-id="${x.id}">
       <div>
         <input class="nm" type="text" value="${esc(x.name)}" aria-label="Winner name">
-        <div class="meta">${x.type === 'jackpot' ? '★ Jackpot' : 'Prize'} · ${t.toLocaleDateString()} ${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+        <div class="meta">${typeName(x.type)} · ${t.toLocaleDateString()} ${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
       </div>
       <div class="amt ${x.type === 'jackpot' ? 'jp' : ''}">${fmt(x.amount)}</div>
       <label class="paid-toggle"><input type="checkbox" ${x.paid ? 'checked' : ''}> Paid</label>
@@ -1091,7 +1121,7 @@ function finishRound(finished) {
     cards: state.cards.length,
     pairs: cfg.prizes.reduce((s, p) => s + p.pairs, 0),
     jackpots: cfg.jackpots.reduce((s, j) => s + j.count, 0),
-    bokya: cfg.bokya, numbers: !!cfg.showNumbers, bokyaStay: !!cfg.bokyaStay, turnLimit: cfg.turnLimit || 0,
+    asim: asimPairs(cfg), bokya: cfg.bokya, numbers: !!cfg.showNumbers, bokyaStay: !!cfg.bokyaStay, turnLimit: cfg.turnLimit || 0,
   });
   if (state.rounds.length > 50) state.rounds.shift();
 }
@@ -1099,7 +1129,7 @@ function roundSummaryHTML(r, withDate) {
   if (!r) return '';
   const d = new Date(r.at);
   return `<div class="big">⏱ ${fmtClock(r.ms)} · ${r.turns} turns · ${r.secPerTurn.toFixed(1)}s/turn</div>
-    <div class="meta">${withDate ? `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ` : ''}${r.finished ? 'finished' : 'ended early'} · ${r.wins} win(s) · ${r.cards} cards (${r.pairs} pairs, ${r.jackpots} jackpots, ${r.bokya} Bokya) · numbers ${r.numbers ? 'on' : 'off'} · Bokya ${r.bokyaStay ? 'stay up' : 'flip back'} · turn timer ${r.turnLimit ? r.turnLimit + 's' : 'off'}</div>`;
+    <div class="meta">${withDate ? `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ` : ''}${r.finished ? 'finished' : 'ended early'} · ${r.wins} win(s) · ${r.cards} cards (${r.pairs} pairs, ${r.jackpots} jackpots, ${r.asim ? `${r.asim} ASIM pairs, ` : ''}${r.bokya} Bokya) · numbers ${r.numbers ? 'on' : 'off'} · Bokya ${r.bokyaStay ? 'stay up' : 'flip back'} · turn timer ${r.turnLimit ? r.turnLimit + 's' : 'off'}</div>`;
 }
 
 let turnLeft = 0, lastTickSec = null, lastFrame = Date.now();
@@ -1201,7 +1231,7 @@ const rotateHintShowing = () => getComputedStyle($('#rotate-hint')).display !== 
 
 $('#add-prize').addEventListener('click', () => { $('#prize-rows').appendChild(cfgRow('prize')); renderEmptyNotes(); updateSummary(); });
 $('#add-jackpot').addEventListener('click', () => { $('#jackpot-rows').appendChild(cfgRow('jackpot')); renderEmptyNotes(); updateSummary(); });
-$('#bokya').addEventListener('input', updateSummary);
+['#bokya', '#asim-on', '#asim-amount', '#asim-pairs'].forEach((s) => $(s).addEventListener('input', updateSummary));
 $('#start').addEventListener('click', startGame);
 $('#setup-winners').addEventListener('click', () => { renderWinners(); show('winners'); });
 $('#board').addEventListener('click', (e) => {

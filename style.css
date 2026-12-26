@@ -72,6 +72,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .empty-note { color: var(--muted); font-size: .9rem; margin: 4px 0; }
 .field { display: grid; gap: 6px; }
 .field span { color: var(--muted); font-size: .85rem; }
+.asim-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 .check-field { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
 .check-field input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--accent2); flex: none; }
 .check-field small { color: var(--muted); }
@@ -86,6 +87,8 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pay .l { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .pay .v { font-size: 1.3rem; font-weight: 800; color: var(--text); }
 .pay.jp .v { color: var(--gold1); }
+.pay.asim { grid-column: 1 / -1; }
+.pay.asim .v { color: #dcf26b; }
 .pay.grand { grid-column: 1 / -1; border-color: var(--gold2); background: linear-gradient(170deg, rgba(255,226,122,.16), rgba(224,161,0,.08)); }
 .pay.grand .v { font-size: 2rem; color: var(--gold1); }
 .cards-line { font-size: .9rem; }
@@ -138,6 +141,7 @@ select { width: 100%; font: inherit; font-size: 1rem; color: var(--text); backgr
 .remaining { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding: 0 16px 6px; font-size: .78rem; color: var(--muted); }
 .chip { background: var(--bg2); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
 .chip.jp { border-color: var(--gold2); color: var(--gold1); }
+.chip.asim { border-color: #b5d921; color: #dcf26b; }
 .chip.done { text-decoration: line-through; opacity: .45; }
 
 .board-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
@@ -167,6 +171,7 @@ select { width: 100%; font: inherit; font-size: 1rem; color: var(--text); backgr
 .front.prize { background: linear-gradient(170deg, #ffffff, #e3f6ea); color: #0b6b3f; border: 3px solid var(--prize); }
 .front .ico { font-size: calc(var(--card-w) * .3); line-height: 1.1; white-space: nowrap; }
 .front.jackpot { background: linear-gradient(170deg, var(--gold1), var(--gold2)); color: #3a2600; border: 3px solid #fff3c4; }
+.front.asim { background: linear-gradient(170deg, #f7ff9e, #b5d921); color: #35500a; border: 3px solid #7fa80f; }
 .front.bokya { background: radial-gradient(circle at 40% 30%, #4a4a4a, #151515); color: #fff; border: 3px solid var(--bokya); }
 .front.bokya .kind { color: var(--bokya); opacity: 1; }
 .card.won { cursor: default; }

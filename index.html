@@ -46,6 +46,18 @@
       </div>
 
       <div class="panel">
+        <h2>ASIM 🍋 <small>optional, 2 cards each</small> <span class="sec-tot">Total: <b id="asim-total">0</b></span></h2>
+        <label class="check-field">
+          <input type="checkbox" id="asim-on">
+          <span><b>Add ASIM cards</b><br><small>Any two ASIM cards match and win the amount below. The player eats a sour item to claim it.</small></span>
+        </label>
+        <div class="asim-fields" id="asim-fields" hidden>
+          <label class="field"><span>Amount per pair</span><input type="number" id="asim-amount" min="0" step="any" inputmode="decimal"></label>
+          <label class="field"><span>Pairs</span><input type="number" id="asim-pairs" min="1" step="1" inputmode="numeric"></label>
+        </div>
+      </div>
+
+      <div class="panel">
         <h2>Bokya 🪨 <small>lumps of coal — decoy cards, never win</small></h2>
         <label class="field">
           <span>Number of Bokya cards</span>
@@ -73,6 +85,14 @@
         <label class="check-field">
           <input type="checkbox" id="show-numbers">
           <span><b>Show numbers on cards</b><br><small>Easier — players can call out card positions. Leave off for more challenge.</small></span>
+        </label>
+      </div>
+
+      <div class="panel">
+        <h2>Winners</h2>
+        <label class="check-field">
+          <input type="checkbox" id="ask-names" checked>
+          <span><b>Ask winners for their name</b><br><small>Turn off if prizes are handed over right away. Wins are then listed as "Player #5" and marked Paid.</small></span>
         </label>
       </div>
 
