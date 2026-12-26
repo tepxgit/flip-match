@@ -25,7 +25,7 @@ Memory-match prize game for a line of players on one phone or tablet. Pure HTML/
 
 ## Sound
 - Background music (Jingle Bells and We Wish You a Merry Christmas, public domain) loops while the board is on screen. 🎵 turns it on/off.
-- Sound effects for flips, matches, misses, and a drumroll when a jackpot is one card away. 🔊 mutes everything.
+- Sound effects for flips, matches, misses, a sour "bleugh" for ASIM pairs, and a drumroll when a jackpot is one card away. 🔊 mutes everything.
 - iPhone/iPad: turn off silent mode, or browser sound won't play. Sound starts after the first tap.
 
 ## Run locally

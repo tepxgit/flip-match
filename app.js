@@ -13,7 +13,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v21';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v22';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HANDOFF_DELAY = 1500;   // ms the board stays locked when a new player's turn starts
@@ -451,7 +451,7 @@ function resolve(outcome) {
   // let the flip animation land before reacting
   setTimeout(() => {
     busy = false;
-    if (outcome.kind === 'win') (outcome.type === 'jackpot' ? sfx.jackpot : sfx.win)();
+    if (outcome.kind === 'win') ({ jackpot: sfx.jackpot, asim: sfx.asim }[outcome.type] || sfx.win)();
     else if (outcome.timeout) sfx.buzzer();
     else if (outcome.bokya) sfx.bokya();
     else if (outcome.nearJackpot) sfx.sadTrombone();
@@ -976,6 +976,19 @@ const sfx = (() => {
       duck(2.2);
       jingle(t, 8);
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => bell(f, t + 0.1 + i * 0.12, 1.2, 0.22));
+    },
+    // sour face: puckering squeak, wobbly "bleugh", then a short happy chime
+    asim() {
+      if (!ready()) return; const t = ctx.currentTime;
+      duck(2.6);
+      tone(420, t, 0.32, { type: 'triangle', vol: 0.28, to: 1500, attack: 0.02 });
+      noise(t + 0.3, 0.09, { vol: 0.3, freq: 2600, q: 3 });                    // lip smack
+      for (let i = 0; i < 7; i++) {                                              // shudder, sliding down
+        const f = 640 * 0.86 ** i;
+        tone(f * (i % 2 ? 1.18 : 1), t + 0.42 + i * 0.09, 0.12, { type: 'sawtooth', vol: 0.2, to: f * (i % 2 ? 0.9 : 1.12), attack: 0.01 });
+      }
+      [659.25, 783.99, 1046.5].forEach((f, i) => bell(f, t + 1.2 + i * 0.11, 1.1, 0.22));
+      jingle(t + 1.4, 6);
     },
     // drumroll + rising tension while the player picks the 3rd jackpot card
     tensionStart() {
