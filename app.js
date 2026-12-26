@@ -13,7 +13,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v20';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v21';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HANDOFF_DELAY = 1500;   // ms the board stays locked when a new player's turn starts
@@ -77,7 +77,7 @@ const keyOf = (c) => (c.type === 'bokya' || c.type === 'asim' ? c.type   // any 
 const groupOf = (c) => `${c.type}:${c.amount}`;   // for the "left" chips
 const PRIZE_ICONS = ['🎅', '⛄', '🦌', '🔔', '🧦', '🍪', '🎀', '🕯️', '🧸', '🍭', '🎄', '🛷', '🧤', '🥛', '🎶', '🍬', '🎺', '🤶', '🧣', '🥧', '🍫', '🎻', '🪅', '🏠'];
 const JACKPOT_ICONS = ['⭐', '👑', '💎', '🏆', '💰', '🎖️', '🔮', '🎊'];
-const ASIM_ICON = '🍋';
+const ASIM_ICON = '😖';
 const isPrizeLike = (c) => c.type === 'prize' || c.type === 'jackpot' || c.type === 'asim';
 const asimPairs = (cfg) => (cfg?.asim?.on ? cfg.asim.pairs : 0);   // games saved before ASIM have no cfg.asim
 const typeName = (t) => ({ jackpot: '★ Jackpot', asim: `${ASIM_ICON} ASIM` }[t] || 'Prize');
