@@ -13,7 +13,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v24';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v25';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HANDOFF_DELAY = 1500;   // ms the board stays locked when a new player's turn starts
@@ -870,8 +870,9 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 /* ---------------- sound effects (Web Audio, no files) ---------------- */
 
 const sfx = (() => {
-  let ctx = null, master = null, noiseBuf = null, tension = null;
+  let ctx = null, master = null, fx = null, noiseBuf = null, tension = null;
   let muted = false;
+  const FX_LEVEL = 2.5;      // effects must stand out over the music
   try { muted = localStorage.getItem('flipmatch.muted') === '1'; } catch { /* ignore */ }
 
   function init() {
@@ -883,6 +884,11 @@ const sfx = (() => {
     ctx = new AC();
     ctx.onstatechange = () => musicUpdate();
     master = ctx.createGain(); master.gain.value = 0.7; master.connect(ctx.destination);
+    // effects get their own louder path, with a limiter so big moments don't distort
+    fx = ctx.createGain(); fx.gain.value = FX_LEVEL;
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -8; lim.knee.value = 4; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
+    fx.connect(lim).connect(master);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -898,14 +904,14 @@ const sfx = (() => {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(vol, t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(out || master); o.start(t); o.stop(t + dur + 0.05);
+    o.connect(g).connect(out || fx); o.start(t); o.stop(t + dur + 0.05);
   }
   function noise(t, dur, { vol = 0.3, freq = 3000, q = 1, type = 'bandpass', to = null, out = null } = {}) {
     const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
     src.buffer = noiseBuf; f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
     if (to) f.frequency.exponentialRampToValueAtTime(to, t + dur);
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f).connect(g).connect(out || master); src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
+    src.connect(f).connect(g).connect(out || fx); src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
   }
 
   /* ---- background music: public-domain carols, synthesized ---- */
@@ -968,7 +974,7 @@ const sfx = (() => {
   let musicOn = true, musicWanted = false, music = null, musicBus = null, duckTimer = null;
   // The host's own song (see "own music" below). Played instead of the carols when set.
   let own = null;            // { el, url, node }
-  const OWN_LEVEL = 0.6;     // finished songs are much louder than the synth carols
+  const OWN_LEVEL = 0.3;     // finished songs are much louder than the synth carols
   function dropOwn() {
     if (!own) return;
     const o = own; own = null;
@@ -1099,11 +1105,13 @@ const sfx = (() => {
     },
     miss() {
       if (!ready()) return; const t = ctx.currentTime;
-      tone(330, t, 0.22, { type: 'square', vol: 0.09, to: 250 });
-      tone(247, t + 0.22, 0.35, { type: 'square', vol: 0.09, to: 165 });
+      duck(0.9);
+      tone(330, t, 0.22, { type: 'square', vol: 0.15, to: 250 });
+      tone(247, t + 0.22, 0.35, { type: 'square', vol: 0.15, to: 165 });
     },
     bokya() {
       if (!ready()) return; const t = ctx.currentTime;
+      duck(1);
       tone(140, t, 0.5, { type: 'sine', vol: 0.5, to: 45 });
       noise(t, 0.25, { vol: 0.4, freq: 300, type: 'lowpass' });
       tone(220, t + 0.15, 0.5, { type: 'sawtooth', vol: 0.06, to: 110 });
@@ -1139,7 +1147,7 @@ const sfx = (() => {
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
       rg.gain.setValueAtTime(0.0001, start); rg.gain.exponentialRampToValueAtTime(0.06, start + 1.5);
       rg.gain.linearRampToValueAtTime(0.12, start + 12);
-      riser.connect(lp).connect(rg).connect(master); riser.start(); lfo.start();
+      riser.connect(lp).connect(rg).connect(fx); riser.start(); lfo.start();
       let next = start, i = 0;
       const timer = setInterval(() => {
         // schedule snare hits ~150ms ahead; roll speeds up over time
