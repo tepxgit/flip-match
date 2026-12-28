@@ -13,7 +13,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v23';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v24';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HANDOFF_DELAY = 1500;   // ms the board stays locked when a new player's turn starts
@@ -966,6 +966,15 @@ const sfx = (() => {
   }
   const COMPILED = SONGS.map(compile);
   let musicOn = true, musicWanted = false, music = null, musicBus = null, duckTimer = null;
+  // The host's own song (see "own music" below). Played instead of the carols when set.
+  let own = null;            // { el, url, node }
+  const OWN_LEVEL = 0.6;     // finished songs are much louder than the synth carols
+  function dropOwn() {
+    if (!own) return;
+    const o = own; own = null;
+    o.el.pause(); if (o.node) o.node.disconnect();
+    o.el.removeAttribute('src'); URL.revokeObjectURL(o.url);
+  }
   try { musicOn = localStorage.getItem('flipmatch.music') !== '0'; } catch { /* ignore */ }
 
   function musicStart() {
@@ -974,6 +983,17 @@ const sfx = (() => {
     musicBus.gain.cancelScheduledValues(ctx.currentTime);
     musicBus.gain.setValueAtTime(0.0001, ctx.currentTime);
     musicBus.gain.exponentialRampToValueAtTime(0.55, ctx.currentTime + 1.5);
+    if (own) {
+      const o = own;
+      if (!o.node) {
+        const g = ctx.createGain(); g.gain.value = OWN_LEVEL; g.connect(musicBus);
+        ctx.createMediaElementSource(o.el).connect(g); o.node = g;
+      }
+      music = { own: o };
+      // if the browser refuses to play yet, forget it so the next tap tries again
+      o.el.play().catch(() => { if (music?.own === o) music = null; });
+      return;
+    }
     music = { song: 0, idx: 0, t0: ctx.currentTime + 0.1 };
     music.timer = setInterval(() => {
       const ahead = ctx.currentTime + 0.3;
@@ -1004,13 +1024,15 @@ const sfx = (() => {
   }
   function musicStop() {
     if (!music) return;
-    clearInterval(music.timer); music = null;
+    clearInterval(music.timer);
+    const o = music.own; music = null;
+    if (o) setTimeout(() => { if (music?.own !== o) o.el.pause(); }, 450);   // after the fade-out
     const t = ctx.currentTime;
     musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(Math.max(0.0001, musicBus.gain.value), t);
     musicBus.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
   }
   function musicUpdate() {
-    if (musicWanted && musicOn && ready()) musicStart(); else musicStop();
+    if (musicWanted && musicOn && ready() && !(own && document.hidden)) musicStart(); else musicStop();
   }
   // Lower the music under big moments, then bring it back.
   function duck(seconds) {
@@ -1055,6 +1077,18 @@ const sfx = (() => {
       try { localStorage.setItem('flipmatch.music', on ? '1' : '0'); } catch { /* ignore */ }
       if (on) init(); musicUpdate();
     },
+    // blob: the host's own song, or null for the built-in carols
+    setOwnMusic(blob) {
+      musicStop(); dropOwn();
+      if (blob) {
+        const url = URL.createObjectURL(blob), el = new Audio(url);
+        el.loop = true; el.preload = 'auto';
+        const o = own = { el, url, node: null };
+        el.addEventListener('error', () => { if (own === o) { musicStop(); dropOwn(); musicUpdate(); } });   // can't play it: back to carols
+      }
+      musicUpdate();
+    },
+    musicUpdate,
     // music plays only while the game board is on screen
     setMusicWanted(w) { musicWanted = w; musicUpdate(); },
     unlock: init,
@@ -1176,7 +1210,70 @@ const sfx = (() => {
 ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'].forEach((ev) =>
   document.addEventListener(ev, () => { if (!sfx.muted) sfx.unlock(); }, { capture: true, passive: true }));
 // iOS pauses audio when the app goes to the background; pick it back up when we return.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !sfx.muted) sfx.unlock(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !sfx.muted) sfx.unlock(); else sfx.musicUpdate(); });
+
+/* ---------------- own music ---------------- */
+
+// The host can pick a song from this device. It is kept in this browser's own storage (IndexedDB)
+// and never uploaded, so it has to be picked once on each device.
+const ownMusic = (() => {
+  const MAX_MB = 40;
+  function store(mode, fn) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open('flipmatch', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('music');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction('music', mode), req = fn(tx.objectStore('music'));
+        tx.oncomplete = () => { db.close(); resolve(req.result); };
+        tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+      };
+    });
+  }
+  // resolves to whether this browser can play the file
+  function playable(blob) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(blob), el = new Audio();
+      const done = (ok) => { clearTimeout(timer); URL.revokeObjectURL(url); resolve(ok); };
+      const timer = setTimeout(() => done(false), 10000);
+      el.onloadedmetadata = () => done(true); el.onerror = () => done(false);
+      el.preload = 'metadata'; el.src = url; el.load();
+    });
+  }
+  function render(name) {
+    $('#own-music-name').textContent = name ? `Playing your song: ${name}` : 'Playing the built-in Christmas carols.';
+    $('#own-music-pick').textContent = name ? 'Choose a different song' : 'Use my own music';
+    $('#own-music-clear').hidden = !name;
+  }
+  return {
+    async load() {
+      try {
+        const rec = await store('readonly', (s) => s.get('song'));
+        if (rec) { sfx.setOwnMusic(new Blob([rec.data], { type: rec.type })); render(rec.name); }
+      } catch { /* storage blocked: carols */ }
+    },
+    async pick(file) {
+      const err = $('#own-music-err'); err.textContent = '';
+      if (file.size > MAX_MB * 1024 * 1024) { err.textContent = `That file is too big. Pick one under ${MAX_MB} MB.`; return; }
+      if (!(await playable(file))) { err.textContent = "This device can't play that file. Try an MP3 or M4A."; return; }
+      const data = await file.arrayBuffer();
+      sfx.setOwnMusic(new Blob([data], { type: file.type })); render(file.name);
+      try {
+        await store('readwrite', (s) => s.put({ name: file.name, type: file.type, data }, 'song'));
+        navigator.storage?.persist?.().catch(() => {});   // ask the browser not to clear it
+      } catch { err.textContent = "The song will play now, but couldn't be saved. You'll need to pick it again after a refresh."; }
+    },
+    async clear() {
+      $('#own-music-err').textContent = '';
+      sfx.setOwnMusic(null); render(null);
+      try { await store('readwrite', (s) => s.delete('song')); } catch { /* nothing saved */ }
+    },
+  };
+})();
+$('#own-music-pick').addEventListener('click', () => $('#own-music-file').click());
+$('#own-music-file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) ownMusic.pick(f); });
+$('#own-music-clear').addEventListener('click', () => ownMusic.clear());
+ownMusic.load();
 
 function renderMusicBtn() {
   const b = $('#music-btn');

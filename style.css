@@ -78,6 +78,8 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .round-tab { min-height: 44px; }
 .round-tab.on { background: var(--text); color: var(--bg); border-color: var(--text); }
 .hint { color: var(--muted); font-size: .85rem; margin: 0 0 8px; }
+.music-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#own-music-name { overflow-wrap: anywhere; }
 .group-head { font-size: 1.25rem; margin: 22px 0 10px; }
 .all-rounds { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; font-size: .9rem; }
 .check-field { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }

@@ -131,6 +131,18 @@
       </div>
 
       <div class="panel">
+        <h2>Background music</h2>
+        <p class="hint" id="own-music-name">Playing the built-in Christmas carols.</p>
+        <div class="music-actions">
+          <button type="button" class="btn small" id="own-music-pick">Use my own music</button>
+          <button type="button" class="btn small ghost" id="own-music-clear" hidden>Back to carols</button>
+        </div>
+        <input type="file" id="own-music-file" accept="audio/*,.mp3,.m4a" hidden>
+        <p class="error" id="own-music-err" role="alert"></p>
+        <p class="hint">The song loops during the game and stays on this device. It is never uploaded, so pick it once on each device you use.</p>
+      </div>
+
+      <div class="panel">
         <h2>Screen</h2>
         <label class="check-field">
           <input type="checkbox" id="lock-landscape">
