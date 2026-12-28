@@ -13,10 +13,10 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v26';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v27';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
-const HANDOFF_DELAY = 3500;   // ms the board stays locked when a new player's turn starts
+const HANDOFF_DELAY = 2500;   // ms the board stays locked when a new player's turn starts
 const HISTORY_MAX = 30;
 const MAX_ROUNDS = 20;
 
