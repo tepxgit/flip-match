@@ -13,11 +13,12 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v22';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v23';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HANDOFF_DELAY = 1500;   // ms the board stays locked when a new player's turn starts
 const HISTORY_MAX = 30;
+const MAX_ROUNDS = 20;
 
 const $ = (sel) => document.querySelector(sel);
 const fmt = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -50,6 +51,16 @@ let state = load() || {
   winners: [],             // {id, name, type, amount, time, paid}
   history: [],
 };
+// state.plan: one board setup per round. state.planIdx: the round being played.
+// state.config: the shared settings plus the setup of the current round.
+const BOARD_KEYS = ['prizes', 'jackpots', 'asim', 'bokya', 'bokyaStay', 'matchMode', 'showNumbers', 'showClock', 'turnLimit'];
+if (!state.config) state.config = defaultConfig();
+if (!state.plan?.length) {   // saved before rounds existed: its setup becomes round 1
+  state.plan = [Object.fromEntries(BOARD_KEYS.filter((k) => k in state.config).map((k) => [k, state.config[k]]))];
+  state.planIdx = 0;
+}
+let editIdx = state.planIdx || 0;   // round shown on the setup screen
+if (editIdx >= state.plan.length) editIdx = 0;
 
 let busy = false;          // blocks taps during animations / delays
 let missTimer = null;
@@ -154,12 +165,11 @@ function cfgRow(kind, a, b) {
   row.className = 'cfg-row';
   row.dataset.kind = kind;
   row.innerHTML = `
-    <input type="number" class="a" min="0" step="any" inputmode="decimal" placeholder="Amount" value="${a ?? ''}">
-    <input type="number" class="b" min="1" step="1" inputmode="numeric" placeholder="${kind === 'prize' ? 'Pairs' : 'Count'}" value="${b ?? ''}">
+    <input type="number" class="a" min="0" step="any" inputmode="decimal" placeholder="Amount" value="${a || ''}">
+    <input type="number" class="b" min="1" step="1" inputmode="numeric" placeholder="${kind === 'prize' ? 'Pairs' : 'Count'}" value="${b || ''}">
     <button type="button" class="btn ghost rm" aria-label="Remove">✕</button>
     <div class="row-sub"></div>`;
   row.querySelector('.rm').addEventListener('click', () => { row.remove(); renderEmptyNotes(); updateSummary(); });
-  row.addEventListener('input', updateSummary);
   return row;
 }
 
@@ -174,7 +184,8 @@ function renderEmptyNotes() {
 }
 
 function renderSetup() {
-  const cfg = state.config || defaultConfig();
+  const cfg = { ...state.config, ...state.plan[editIdx] };
+  renderRoundTabs();
   const pr = $('#prize-rows'), jr = $('#jackpot-rows');
   pr.innerHTML = ''; jr.innerHTML = '';
   cfg.prizes.forEach((p) => pr.appendChild(cfgRow('prize', p.amount, p.pairs)));
@@ -197,67 +208,112 @@ function renderSetup() {
   updateSummary();
 }
 
-function readSetup() {
-  const errors = [];
-  const read = (kind) => [...document.querySelectorAll(`.cfg-row[data-kind="${kind}"]`)].map((r) => {
-    const a = r.querySelector('.a').value.trim();
-    const b = r.querySelector('.b').value.trim();
-    return { a, b };
-  }).filter((x) => x.a !== '' || x.b !== '');
+// The round being edited, exactly as typed (may be incomplete).
+function readBoard() {
+  const read = (kind) => [...document.querySelectorAll(`.cfg-row[data-kind="${kind}"]`)]
+    .map((r) => [r.querySelector('.a').value.trim(), r.querySelector('.b').value.trim()])
+    .filter(([a, b]) => a !== '' || b !== '')
+    .map(([a, b]) => [Number(a), Number(b)]);
+  return {
+    prizes: read('prize').map(([amount, pairs]) => ({ amount, pairs })),
+    jackpots: read('jackpot').map(([amount, count]) => ({ amount, count })),
+    asim: { on: $('#asim-on').checked, amount: Number($('#asim-amount').value), pairs: Number($('#asim-pairs').value) },
+    bokya: Number($('#bokya').value),
+    bokyaStay: $('#bokya-stay').checked,
+    matchMode: $('#match-mode').value === 'amount' ? 'amount' : 'pair',
+    showNumbers: $('#show-numbers').checked,
+    showClock: $('#show-clock').checked,
+    turnLimit: Number($('#turn-limit').value) || 0,
+  };
+}
 
-  const prizes = read('prize').map(({ a, b }) => {
-    const amount = Number(a), pairs = Number(b);
-    if (!(amount > 0)) errors.push('Every minor prize needs an amount above 0.');
-    if (!Number.isInteger(pairs) || pairs < 1) errors.push('Pairs must be a whole number of 1 or more.');
-    return { amount, pairs };
-  });
-  const jackpots = read('jackpot').map(({ a, b }) => {
-    const amount = Number(a), count = Number(b);
-    if (!(amount > 0)) errors.push('Every jackpot needs an amount above 0.');
-    if (!Number.isInteger(count) || count < 1) errors.push('Jackpot count must be a whole number of 1 or more.');
-    return { amount, count };
-  });
-  const asim = { on: $('#asim-on').checked, amount: Number($('#asim-amount').value), pairs: Number($('#asim-pairs').value) };
-  if (asim.on) {
-    if (!(asim.amount > 0)) errors.push('ASIM needs an amount above 0.');
-    if (!Number.isInteger(asim.pairs) || asim.pairs < 1) errors.push('ASIM pairs must be a whole number of 1 or more.');
-  }
-  const bokyaRaw = $('#bokya').value.trim();
-  const bokya = bokyaRaw === '' ? 0 : Number(bokyaRaw);
-  if (!Number.isInteger(bokya) || bokya < 0) errors.push('Bokya must be a whole number (0 or more).');
+// Settings that apply to every round.
+function readShared() {
+  return {
+    askNames: $('#ask-names').checked,
+    pin: $('#pin').value.trim(),
+    fullscreenOnStart: $('#fs-on-start').checked,
+    lockLandscape: $('#lock-landscape').checked,
+  };
+}
 
+// First problem with a round's setup, or ''.
+function boardError({ prizes, jackpots, asim, bokya }) {
+  const whole = (n, min) => Number.isInteger(n) && n >= min;
   const dupe = (list) => new Set(list.map((x) => x.amount)).size !== list.length;
-  if (dupe(prizes)) errors.push('Two minor-prize rows have the same amount — combine them into one row.');
-  if (dupe(jackpots)) errors.push('Two jackpot rows have the same amount — combine them into one row.');
-  if (!prizes.length && !jackpots.length && !asim.on) errors.push('Add at least one minor prize, jackpot or ASIM pair.');
+  if (prizes.some((p) => !(p.amount > 0))) return 'Every minor prize needs an amount above 0.';
+  if (prizes.some((p) => !whole(p.pairs, 1))) return 'Pairs must be a whole number of 1 or more.';
+  if (jackpots.some((j) => !(j.amount > 0))) return 'Every jackpot needs an amount above 0.';
+  if (jackpots.some((j) => !whole(j.count, 1))) return 'Jackpot count must be a whole number of 1 or more.';
+  if (asim?.on && !(asim.amount > 0)) return 'ASIM needs an amount above 0.';
+  if (asim?.on && !whole(asim.pairs, 1)) return 'ASIM pairs must be a whole number of 1 or more.';
+  if (!whole(bokya, 0)) return 'Bokya must be a whole number (0 or more).';
+  if (dupe(prizes)) return 'Two minor-prize rows have the same amount — combine them into one row.';
+  if (dupe(jackpots)) return 'Two jackpot rows have the same amount — combine them into one row.';
+  if (!prizes.length && !jackpots.length && !asim?.on) return 'Add at least one minor prize, jackpot or ASIM pair.';
+  return '';
+}
 
-  const pin = $('#pin').value.trim();
-  if (pin && !/^\d{1,8}$/.test(pin)) errors.push('PIN must be numbers only.');
+function boardTotals(b) {
+  const sum = (list, f) => list.reduce((s, x) => s + Math.max(0, f(x) || 0), 0);
+  const asimP = Math.max(0, asimPairs(b) || 0);
+  const t = {
+    prizeCards: sum(b.prizes, (p) => p.pairs * 2), jpCards: sum(b.jackpots, (j) => j.count * 3),
+    asimCards: asimP * 2, bokya: Math.max(0, b.bokya || 0),
+    minor: sum(b.prizes, (p) => p.amount * p.pairs), jackpot: sum(b.jackpots, (j) => j.amount * j.count),
+    asim: asimP * (b.asim?.amount || 0),
+  };
+  t.cards = t.prizeCards + t.jpCards + t.asimCards + t.bokya;
+  t.payout = t.minor + t.jackpot + t.asim;
+  return t;
+}
 
-  const askNames = $('#ask-names').checked;
-  const showNumbers = $('#show-numbers').checked;
-  const bokyaStay = $('#bokya-stay').checked;
-  const fullscreenOnStart = $('#fs-on-start').checked;
-  const turnLimit = Number($('#turn-limit').value) || 0;
-  const showClock = $('#show-clock').checked;
-  const matchMode = $('#match-mode').value === 'amount' ? 'amount' : 'pair';
-  const lockLandscape = $('#lock-landscape').checked;
-  return { cfg: { prizes, jackpots, asim, bokya, askNames, pin, showNumbers, bokyaStay, fullscreenOnStart, turnLimit, showClock, matchMode, lockLandscape }, errors: [...new Set(errors)] };
+/* ---- rounds: each has its own board setup ---- */
+
+function renderRoundTabs() {
+  const n = state.plan.length;
+  $('#round-tabs').innerHTML = state.plan.map((_, i) =>
+    `<button type="button" class="btn small round-tab ${i === editIdx ? 'on' : ''}" data-round="${i}" aria-pressed="${i === editIdx}">Round ${i + 1}</button>`).join('');
+  $('#add-round').disabled = n >= MAX_ROUNDS;
+  $('#remove-round').hidden = n < 2;
+  $('#remove-round').textContent = `Remove round ${editIdx + 1}`;
+  $('#board-head').hidden = $('#shared-head').hidden = n < 2;
+  $('#board-head').textContent = `Round ${editIdx + 1} setup`;
+  $('#start').textContent = n > 1 ? 'Shuffle & start round 1' : 'Shuffle & start';
+  $('#start-here').hidden = editIdx === 0;
+  $('#start-here').textContent = `Start from round ${editIdx + 1} instead`;
+}
+function selectRound(i) {
+  editIdx = i;
+  $('#setup-error').textContent = '';
+  renderSetup();
+}
+function addRound() {
+  if (state.plan.length >= MAX_ROUNDS) return;
+  state.plan.push(JSON.parse(JSON.stringify(state.plan[editIdx])));   // start from a copy of the round on screen
+  selectRound(state.plan.length - 1);
+}
+function removeRound() {
+  modal(`
+    <h2>Remove round ${editIdx + 1}?</h2>
+    <p>Its setup will be deleted. The other rounds stay as they are.</p>
+    <button class="btn danger" data-act="yes">Remove round</button>
+    <button class="btn ghost" data-act="no">Cancel</button>`, '', {
+    yes: () => { closeModal(); state.plan.splice(editIdx, 1); selectRound(Math.min(editIdx, state.plan.length - 1)); },
+    no: closeModal,
+  });
 }
 
 function updateSummary() {
-  const { cfg } = readSetup();
-  const prizeCards = cfg.prizes.reduce((s, p) => s + (p.pairs > 0 ? p.pairs * 2 : 0), 0);
-  const jpCards = cfg.jackpots.reduce((s, j) => s + (j.count > 0 ? j.count * 3 : 0), 0);
-  const bokya = cfg.bokya > 0 ? cfg.bokya : 0;
-  const asimP = Math.max(0, asimPairs(cfg));
-  const asimCards = asimP * 2, asimTotal = asimP * cfg.asim.amount;
-  $('#asim-fields').hidden = !cfg.asim.on;
-  $('#asim-total').textContent = fmt(asimTotal);
-  const total = prizeCards + jpCards + asimCards + bokya;
-  const minorTotal = cfg.prizes.reduce((s, p) => s + (p.amount * p.pairs || 0), 0);
-  const jpTotal = cfg.jackpots.reduce((s, j) => s + (j.amount * j.count || 0), 0);
-  const payout = minorTotal + jpTotal + asimTotal;
+  const board = readBoard();
+  if (state.phase === 'setup') {   // keep edits as they are typed, so switching rounds or refreshing loses nothing
+    state.plan[editIdx] = board;
+    Object.assign(state.config, readShared());
+    save();
+  }
+  const t = boardTotals(board);
+  $('#asim-fields').hidden = !board.asim.on;
+  $('#asim-total').textContent = fmt(t.asim);
 
   // per-row subtotal: amount × count
   document.querySelectorAll('.cfg-row').forEach((row) => {
@@ -266,39 +322,33 @@ function updateSummary() {
     row.querySelector('.row-sub').textContent =
       a > 0 && b > 0 ? `${fmt(a)} × ${b} ${unit}${b === 1 ? '' : 's'} = ${fmt(a * b)}` : '';
   });
-  const mt = $('#minor-total'), jt = $('#jackpot-total');
-  if (mt) mt.textContent = fmt(minorTotal);
-  if (jt) jt.textContent = fmt(jpTotal);
+  $('#minor-total').textContent = fmt(t.minor);
+  $('#jackpot-total').textContent = fmt(t.jackpot);
 
+  const multi = state.plan.length > 1;
+  const all = state.plan.map(boardTotals);
   $('#summary').innerHTML = `
     <div class="pay-grid">
-      <div class="pay"><div class="l">Minor prizes</div><div class="v">${fmt(minorTotal)}</div></div>
-      <div class="pay jp"><div class="l">Jackpots</div><div class="v">${fmt(jpTotal)}</div></div>
-      ${cfg.asim.on ? `<div class="pay asim"><div class="l">ASIM ${ASIM_ICON}</div><div class="v">${fmt(asimTotal)}</div></div>` : ''}
-      <div class="pay grand"><div class="l">Total prize amount</div><div class="v">${fmt(payout)}</div></div>
+      <div class="pay"><div class="l">Minor prizes</div><div class="v">${fmt(t.minor)}</div></div>
+      <div class="pay jp"><div class="l">Jackpots</div><div class="v">${fmt(t.jackpot)}</div></div>
+      ${board.asim.on ? `<div class="pay asim"><div class="l">ASIM ${ASIM_ICON}</div><div class="v">${fmt(t.asim)}</div></div>` : ''}
+      <div class="pay grand"><div class="l">${multi ? `Round ${editIdx + 1} prize amount` : 'Total prize amount'}</div><div class="v">${fmt(t.payout)}</div></div>
     </div>
-    <div class="cards-line">Total cards: <b>${total}</b> &nbsp;·&nbsp; prize ${prizeCards} · jackpot ${jpCards}${cfg.asim.on ? ` · ASIM ${asimCards}` : ''} · bokya ${bokya}</div>`;
+    <div class="cards-line">Total cards: <b>${t.cards}</b> &nbsp;·&nbsp; prize ${t.prizeCards} · jackpot ${t.jpCards}${board.asim.on ? ` · ASIM ${t.asimCards}` : ''} · bokya ${t.bokya}</div>
+    ${multi ? `<div class="all-rounds">All ${all.length} rounds: <b>${fmt(all.reduce((s, x) => s + x.payout, 0))}</b> in prizes<br>${all.map((x, i) => `Round ${i + 1}: ${fmt(x.payout)}, ${x.cards} cards`).join(' · ')}</div>` : ''}`;
 }
 
-function startGame() {
-  const { cfg, errors } = readSetup();
-  if (errors.length) { $('#setup-error').textContent = errors[0]; return; }
+function startGame(from) {
+  updateSummary();   // store what's on screen
+  const bad = state.plan.findIndex((b) => boardError(b));
+  if (bad >= 0) {
+    const multi = state.plan.length > 1;
+    if (bad !== editIdx) selectRound(bad);
+    $('#setup-error').textContent = (multi ? `Round ${bad + 1}: ` : '') + boardError(state.plan[bad]);
+    return;
+  }
+  if (state.config.pin && !/^\d{1,8}$/.test(state.config.pin)) { $('#setup-error').textContent = 'PIN must be numbers only.'; return; }
   $('#setup-error').textContent = '';
-
-  const begin = () => {
-    if (cfg.fullscreenOnStart) fullscreen.enter();   // still inside the tap, so the browser allows it
-    state.config = cfg;
-    state.cards = buildDeck(cfg);
-    state.player = 1;
-    state.turn = { flipped: [], outcome: null };
-    state.history = [];
-    state.phase = 'playing';
-    state.clock = { start: null, paused: 0, pausedAt: null, end: null };
-    resetTurnTimer();
-    save();
-    renderBoard(true);
-    show('game');
-  };
 
   const unpaid = state.winners.filter((w) => !w.paid).length;
   if (unpaid) {
@@ -307,11 +357,33 @@ function startGame() {
       <p>${unpaid} winner(s) are still unpaid. New winners will be added to the same list.</p>
       <button class="btn primary" data-act="ok">Start new board</button>
       <button class="btn ghost" data-act="cancel">Cancel</button>`, '', {
-      ok: () => { closeModal(); begin(); },
+      ok: () => { closeModal(); startRound(from); },
       cancel: closeModal,
     });
-  } else begin();
+  } else startRound(from);
 }
+
+function startRound(idx) {
+  sfx.tensionStop();
+  clearTimeout(missTimer); busy = false; endHandoff();
+  state.planIdx = idx;
+  state.config = { ...state.config, ...JSON.parse(JSON.stringify(state.plan[idx])) };
+  if (state.config.fullscreenOnStart) fullscreen.enter();   // still inside the tap, so the browser allows it
+  state.cards = buildDeck(state.config);
+  state.player = 1;
+  state.turn = { flipped: [], outcome: null };
+  state.history = [];
+  state.phase = 'playing';
+  state.clock = { start: null, paused: 0, pausedAt: null, end: null };
+  resetTurnTimer();
+  save();
+  renderBoard(true);
+  defaultStatus();
+  show('game');
+}
+
+const hasNextRound = () => state.planIdx + 1 < state.plan.length;
+const roundNo = () => (state.plan.length > 1 ? state.planIdx + 1 : null);   // null for a single-round game
 
 /* ---------------- board ---------------- */
 
@@ -367,6 +439,7 @@ function renderRemaining() {
       const label = g.type === 'jackpot' ? `★ ${fmt(g.amount)}` : g.type === 'asim' ? `${ASIM_ICON} ${fmt(g.amount)}` : fmt(g.amount);
       return `<span class="chip ${g.type === 'jackpot' ? 'jp' : g.type === 'asim' ? 'asim' : ''} ${leftSets === 0 ? 'done' : ''}">${label} · ${leftSets}/${totalSets} left</span>`;
     });
+  if (roundNo()) chips.unshift(`<span class="chip round">Round ${roundNo()} of ${state.plan.length}</span>`);
   $('#remaining').innerHTML = chips.join('');
 }
 
@@ -508,7 +581,7 @@ function recordWin(name, o, paid = false) {
   state.turn.flipped.forEach((i) => { state.cards[i].won = true; });
   state.winners.push({
     id: Date.now().toString(36) + secureRandomInt(1e6).toString(36),
-    name, type: o.type, amount: o.amount, time: new Date().toISOString(), paid,
+    name, type: o.type, amount: o.amount, time: new Date().toISOString(), paid, round: roundNo(),
   });
   nextPlayer();
 }
@@ -552,9 +625,23 @@ function endHandoff() {
 
 function showGameOver() {
   setStatus('All prizes won!', 'good');
+  if (hasNextRound()) {
+    const next = state.planIdx + 1, t = boardTotals(state.plan[next]);
+    modal(`
+      <div class="emoji">🎉</div>
+      <h2>Round ${next} complete!</h2>
+      ${roundSummaryHTML(state.rounds?.[state.rounds.length - 1])}
+      <p>Next: round ${next + 1} of ${state.plan.length} — ${t.cards} cards, ${fmt(t.payout)} in prizes.</p>
+      <button class="btn primary" data-act="next">Start round ${next + 1}</button>
+      <button class="btn ghost" data-act="host">Host menu</button>`, '', {
+      next: () => { closeModal(); requirePin(() => startRound(next)); },
+      host: () => { closeModal(); openHostMenu(); },
+    });
+    return;
+  }
   modal(`
     <div class="emoji">🎅</div>
-    <h2>All prizes won!</h2>
+    <h2>${roundNo() ? 'All rounds complete!' : 'All prizes won!'}</h2>
     ${roundSummaryHTML(state.rounds?.[state.rounds.length - 1])}
     <p>The board is cleared. Open the host menu to see the winners list or start a new board.</p>
     <button class="btn primary" data-act="host">Host menu</button>`, '', {
@@ -596,13 +683,15 @@ function openHostMenu() {
         <button class="btn" data-act="pause" ${state.clock?.start && !state.clock?.end ? '' : 'disabled'}>${state.clock?.pausedAt ? '▶ Resume game clock' : '⏸ Pause game clock'}</button>
         <button class="btn" data-act="undo" ${canUndo ? '' : 'disabled'}>Undo last turn</button>
         <button class="btn" data-act="reveal">Peek at board (host only)</button>
-        <button class="btn danger" data-act="new">End game / new board</button>
+        ${hasNextRound() ? `<button class="btn" data-act="next">${state.phase === 'over' ? 'Start' : 'Skip to'} round ${state.planIdx + 2}</button>` : ''}
+        <button class="btn danger" data-act="new">${roundNo() ? 'End game / edit rounds' : 'End game / new board'}</button>
         <button class="btn ghost" data-act="close">Back to game</button>
       </div>`, '', {
       winners: () => { closeModal(); renderWinners(); show('winners'); },
       undo: () => { closeModal(); undo(); },
       pause: () => { toggleClockPause(); closeModal(); openHostMenu(); },
       reveal: () => { closeModal(); peek(); },
+      next: () => { if (state.phase === 'over') { closeModal(); startRound(state.planIdx + 1); } else confirmSkipRound(); },
       new: () => confirmNewBoard(),
       close: () => { closeModal(); resumeGame(); },
     });
@@ -613,6 +702,19 @@ function resumeGame() {
   if (state.phase === 'over') return showGameOver();
   const o = state.turn.outcome;
   if (o && o.kind !== 'miss') presentOutcome();
+}
+
+function confirmSkipRound() {
+  sfx.tensionStop();
+  const next = state.planIdx + 1;
+  modal(`
+    <h2>Skip to round ${next + 1}?</h2>
+    <p>Round ${next} ends now and its remaining prizes are not won. The winners list is kept.</p>
+    <button class="btn danger" data-act="yes">End round ${next}, start round ${next + 1}</button>
+    <button class="btn ghost" data-act="no">Cancel</button>`, '', {
+    yes: () => { closeModal(); finishRound(false); startRound(next); },
+    no: () => { closeModal(); openHostMenu(); },
+  });
 }
 
 function confirmNewBoard() {
@@ -628,6 +730,7 @@ function confirmNewBoard() {
       if (state.phase === 'playing') finishRound(false);
       state.phase = 'setup';
       state.turn = { flipped: [], outcome: null };
+      editIdx = state.planIdx;
       save();
       renderSetup();
       show('setup');
@@ -693,7 +796,7 @@ function renderWinners() {
     return `<div class="win-row ${x.paid ? 'paid' : ''}" data-id="${x.id}">
       <div>
         <input class="nm" type="text" value="${esc(x.name)}" aria-label="Winner name">
-        <div class="meta">${typeName(x.type)} · ${t.toLocaleDateString()} ${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+        <div class="meta">${x.round ? `Round ${x.round} · ` : ''}${typeName(x.type)} · ${t.toLocaleDateString()} ${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
       </div>
       <div class="amt ${x.type === 'jackpot' ? 'jp' : ''}">${fmt(x.amount)}</div>
       <label class="paid-toggle"><input type="checkbox" ${x.paid ? 'checked' : ''}> Paid</label>
@@ -714,8 +817,8 @@ function renderWinners() {
 
 function exportCSV() {
   const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
-  const rows = [['Name', 'Type', 'Amount', 'Time', 'Paid']]
-    .concat(state.winners.map((w) => [w.name, w.type, w.amount, new Date(w.time).toLocaleString(), w.paid ? 'yes' : 'no']));
+  const rows = [['Name', 'Round', 'Type', 'Amount', 'Time', 'Paid']]
+    .concat(state.winners.map((w) => [w.name, w.round || '', w.type, w.amount, new Date(w.time).toLocaleString(), w.paid ? 'yes' : 'no']));
   const csv = rows.map((r) => r.map(q).join(',')).join('\r\n');
   const blob = new Blob(['﻿' + csv], { type: 'text/csv' });
   const name = `winners-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -1128,7 +1231,7 @@ function finishRound(finished) {
   const ms = clockMs();
   state.rounds = state.rounds || [];
   state.rounds.push({
-    at: new Date().toISOString(), finished, ms, turns,
+    no: roundNo(), at: new Date().toISOString(), finished, ms, turns,
     secPerTurn: turns ? ms / 1000 / turns : 0,
     wins: state.cards.length ? state.winners.filter((w) => new Date(w.time).getTime() >= c.start).length : 0,
     cards: state.cards.length,
@@ -1141,7 +1244,7 @@ function finishRound(finished) {
 function roundSummaryHTML(r, withDate) {
   if (!r) return '';
   const d = new Date(r.at);
-  return `<div class="big">⏱ ${fmtClock(r.ms)} · ${r.turns} turns · ${r.secPerTurn.toFixed(1)}s/turn</div>
+  return `<div class="big">${withDate && r.no ? `Round ${r.no} · ` : ''}⏱ ${fmtClock(r.ms)} · ${r.turns} turns · ${r.secPerTurn.toFixed(1)}s/turn</div>
     <div class="meta">${withDate ? `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ` : ''}${r.finished ? 'finished' : 'ended early'} · ${r.wins} win(s) · ${r.cards} cards (${r.pairs} pairs, ${r.jackpots} jackpots, ${r.asim ? `${r.asim} ASIM pairs, ` : ''}${r.bokya} Bokya) · numbers ${r.numbers ? 'on' : 'off'} · Bokya ${r.bokyaStay ? 'stay up' : 'flip back'} · turn timer ${r.turnLimit ? r.turnLimit + 's' : 'off'}</div>`;
 }
 
@@ -1244,8 +1347,12 @@ const rotateHintShowing = () => getComputedStyle($('#rotate-hint')).display !== 
 
 $('#add-prize').addEventListener('click', () => { $('#prize-rows').appendChild(cfgRow('prize')); renderEmptyNotes(); updateSummary(); });
 $('#add-jackpot').addEventListener('click', () => { $('#jackpot-rows').appendChild(cfgRow('jackpot')); renderEmptyNotes(); updateSummary(); });
-['#bokya', '#asim-on', '#asim-amount', '#asim-pairs'].forEach((s) => $(s).addEventListener('input', updateSummary));
-$('#start').addEventListener('click', startGame);
+$('#setup').addEventListener('input', updateSummary);
+$('#round-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-round]'); if (b) selectRound(Number(b.dataset.round)); });
+$('#add-round').addEventListener('click', addRound);
+$('#remove-round').addEventListener('click', removeRound);
+$('#start').addEventListener('click', () => startGame(0));
+$('#start-here').addEventListener('click', () => startGame(editIdx));
 $('#setup-winners').addEventListener('click', () => { renderWinners(); show('winners'); });
 $('#board').addEventListener('click', (e) => {
   const el = e.target.closest('.card');

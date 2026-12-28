@@ -73,6 +73,13 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .field { display: grid; gap: 6px; }
 .field span { color: var(--muted); font-size: .85rem; }
 .asim-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.round-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+#add-round { white-space: nowrap; flex: none; }
+.round-tab { min-height: 44px; }
+.round-tab.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.hint { color: var(--muted); font-size: .85rem; margin: 0 0 8px; }
+.group-head { font-size: 1.25rem; margin: 22px 0 10px; }
+.all-rounds { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; font-size: .9rem; }
 .check-field { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
 .check-field input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--accent2); flex: none; }
 .check-field small { color: var(--muted); }
@@ -142,6 +149,7 @@ select { width: 100%; font: inherit; font-size: 1rem; color: var(--text); backgr
 .chip { background: var(--bg2); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
 .chip.jp { border-color: var(--gold2); color: var(--gold1); }
 .chip.asim { border-color: #b5d921; color: #dcf26b; }
+.chip.round { background: var(--text); color: var(--bg); font-weight: 700; }
 .chip.done { text-decoration: line-through; opacity: .45; }
 
 .board-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
