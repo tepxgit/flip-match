@@ -13,7 +13,7 @@
    - Won cards stay face-up and out of play.
    ========================================================= */
 
-const APP_VERSION = 'v27';   // keep in sync with VERSION in sw.js
+const APP_VERSION = 'v28';   // keep in sync with VERSION in sw.js
 const STORE_KEY = 'flipmatch.v1';
 const MISS_DELAY = 2000;      // ms cards stay visible after a miss
 const HANDOFF_DELAY = 2500;   // ms the board stays locked when a new player's turn starts
@@ -33,7 +33,7 @@ const defaultConfig = () => ({
   bokya: 4,
   askNames: true,            // false: winners claim on the spot, recorded as "Player #N" and already paid
   pin: '',
-  showNumbers: false,
+  numbers: 'off',            // card backs: 'off' | 'order' (1, 2, 3…) | 'random' (scattered)
   fullscreenOnStart: true,
   turnLimit: 0,
   showClock: true,
@@ -53,8 +53,13 @@ let state = load() || {
 };
 // state.plan: one board setup per round. state.planIdx: the round being played.
 // state.config: the shared settings plus the setup of the current round.
-const BOARD_KEYS = ['prizes', 'jackpots', 'asim', 'bokya', 'bokyaStay', 'matchMode', 'showNumbers', 'showClock', 'turnLimit'];
+const BOARD_KEYS = ['prizes', 'jackpots', 'asim', 'bokya', 'bokyaStay', 'matchMode', 'numbers', 'showClock', 'turnLimit'];
 if (!state.config) state.config = defaultConfig();
+// Saved before scattered numbers existed: showNumbers was a yes/no.
+[state.config, ...(state.plan || [])].forEach((c) => {
+  if (!c.numbers) c.numbers = c.showNumbers ? 'order' : 'off';
+  delete c.showNumbers;
+});
 if (!state.plan?.length) {   // saved before rounds existed: its setup becomes round 1
   state.plan = [Object.fromEntries(BOARD_KEYS.filter((k) => k in state.config).map((k) => [k, state.config[k]]))];
   state.planIdx = 0;
@@ -138,8 +143,14 @@ function buildDeck(cfg) {
   });
   for (let i = 0; i < asimPairs(cfg) * 2; i++) deck.push({ type: 'asim', amount: cfg.asim.amount, icon: ASIM_ICON, won: false });
   for (let i = 0; i < cfg.bokya; i++) deck.push({ type: 'bokya', amount: 0, won: false });
-  return shuffle(deck);
+  shuffle(deck);
+  // Numbers are fixed for the whole round, so remembering them still helps.
+  const nums = deck.map((_, i) => i + 1);
+  if (cfg.numbers === 'random') shuffle(nums);
+  deck.forEach((c, i) => { c.num = nums[i]; });
+  return deck;
 }
+const cardNo = (c, i) => c.num || i + 1;   // boards saved before c.num existed are in order
 
 function snapshot() {
   return JSON.parse(JSON.stringify({ cards: state.cards, player: state.player, winners: state.winners, phase: state.phase }));
@@ -197,7 +208,7 @@ function renderSetup() {
   $('#bokya').value = cfg.bokya;
   $('#pin').value = cfg.pin || '';
   $('#ask-names').checked = cfg.askNames !== false;
-  $('#show-numbers').checked = !!cfg.showNumbers;
+  $('#number-mode').value = cfg.numbers;
   $('#fs-on-start').checked = cfg.fullscreenOnStart !== false;
   $('#turn-limit').value = String(cfg.turnLimit || 0);
   $('#show-clock').checked = cfg.showClock !== false;
@@ -221,7 +232,7 @@ function readBoard() {
     bokya: Number($('#bokya').value),
     bokyaStay: $('#bokya-stay').checked,
     matchMode: $('#match-mode').value === 'amount' ? 'amount' : 'pair',
-    showNumbers: $('#show-numbers').checked,
+    numbers: $('#number-mode').value,
     showClock: $('#show-clock').checked,
     turnLimit: Number($('#turn-limit').value) || 0,
   };
@@ -393,9 +404,9 @@ function cardHTML(c, i) {
   else if (c.type === 'jackpot') front = `<div class="face front jackpot"><div class="ico">${c.icon || '⭐'}</div><div class="kind">Jackpot</div><div class="amt">${fmt(c.amount)}</div></div>`;
   else if (c.type === 'asim') front = `<div class="face front asim"><div class="ico">${ASIM_ICON}</div><div class="kind">ASIM</div><div class="amt">${fmt(c.amount)}</div></div>`;
   else front = `<div class="face front prize"><div class="ico">${c.icon || '🎁'}</div><div class="kind">Prize</div><div class="amt">${fmt(c.amount)}</div></div>`;
-  return `<button type="button" class="card" data-i="${i}" aria-label="Card ${i + 1}">
+  return `<button type="button" class="card" data-i="${i}" aria-label="Card ${cardNo(c, i)}">
     <div class="card-inner">
-      <div class="face back"><span class="num" aria-hidden="true">${state.config?.showNumbers ? i + 1 : '❄'}</span></div>
+      <div class="face back"><span class="num" aria-hidden="true">${state.config.numbers !== 'off' ? cardNo(c, i) : '❄'}</span></div>
       ${front}
     </div></button>`;
 }
@@ -415,7 +426,7 @@ function renderBoard(rebuild) {
     el.classList.toggle('revealed', !!c.revealed);
     el.classList.toggle('picked', flipped.has(i));
     el.classList.toggle('locked', up);
-    el.setAttribute('aria-label', up ? `Card ${i + 1}: ${c.type === 'bokya' ? 'Bokya' : (c.type === 'asim' ? 'ASIM' : c.type) + ' ' + c.amount}` : `Card ${i + 1}, face down`);
+    el.setAttribute('aria-label', up ? `Card ${cardNo(c, i)}: ${c.type === 'bokya' ? 'Bokya' : (c.type === 'asim' ? 'ASIM' : c.type) + ' ' + c.amount}` : `Card ${cardNo(c, i)}, face down`);
   });
   $('#player-num').textContent = '#' + state.player;
   renderRemaining();
@@ -1342,7 +1353,7 @@ function finishRound(finished) {
     cards: state.cards.length,
     pairs: cfg.prizes.reduce((s, p) => s + p.pairs, 0),
     jackpots: cfg.jackpots.reduce((s, j) => s + j.count, 0),
-    asim: asimPairs(cfg), bokya: cfg.bokya, numbers: !!cfg.showNumbers, bokyaStay: !!cfg.bokyaStay, turnLimit: cfg.turnLimit || 0,
+    asim: asimPairs(cfg), bokya: cfg.bokya, numbers: cfg.numbers, bokyaStay: !!cfg.bokyaStay, turnLimit: cfg.turnLimit || 0,
   });
   if (state.rounds.length > 50) state.rounds.shift();
 }
@@ -1350,7 +1361,7 @@ function roundSummaryHTML(r, withDate) {
   if (!r) return '';
   const d = new Date(r.at);
   return `<div class="big">${withDate && r.no ? `Round ${r.no} · ` : ''}⏱ ${fmtClock(r.ms)} · ${r.turns} turns · ${r.secPerTurn.toFixed(1)}s/turn</div>
-    <div class="meta">${withDate ? `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ` : ''}${r.finished ? 'finished' : 'ended early'} · ${r.wins} win(s) · ${r.cards} cards (${r.pairs} pairs, ${r.jackpots} jackpots, ${r.asim ? `${r.asim} ASIM pairs, ` : ''}${r.bokya} Bokya) · numbers ${r.numbers ? 'on' : 'off'} · Bokya ${r.bokyaStay ? 'stay up' : 'flip back'} · turn timer ${r.turnLimit ? r.turnLimit + 's' : 'off'}</div>`;
+    <div class="meta">${withDate ? `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ` : ''}${r.finished ? 'finished' : 'ended early'} · ${r.wins} win(s) · ${r.cards} cards (${r.pairs} pairs, ${r.jackpots} jackpots, ${r.asim ? `${r.asim} ASIM pairs, ` : ''}${r.bokya} Bokya) · numbers ${{ off: 'off', order: 'in order', random: 'scattered' }[r.numbers] || (r.numbers ? 'on' : 'off')} · Bokya ${r.bokyaStay ? 'stay up' : 'flip back'} · turn timer ${r.turnLimit ? r.turnLimit + 's' : 'off'}</div>`;
 }
 
 let turnLeft = 0, lastTickSec = null, lastFrame = Date.now();

@@ -13,6 +13,9 @@ Memory-match prize game for a line of players on one phone or tablet. Pure HTML/
 - Winners type their name (optional: turn off "Ask winners for their name" and wins are listed as "Player #5", already marked Paid); won cards stay face-up and out of play.
 - Game ends when every prize and jackpot is won (or the host ends it).
 
+## Card backs
+- No numbers, numbers in order, or **scattered** numbers (random spots, but they stay on the same card all round). Set per round.
+
 ## Rounds
 - **+ Add round** in setup copies the round on screen; change its prizes, jackpots, ASIM, Bokya, pictures, card backs and timers. Winner names, PIN and screen settings apply to all rounds.
 - When a round's prizes are all won, the host taps **Start round 2** (PIN-protected if a PIN is set). The host menu can also skip to the next round.

@@ -94,9 +94,13 @@
 
       <div class="panel">
         <h2>Card backs</h2>
-        <label class="check-field">
-          <input type="checkbox" id="show-numbers">
-          <span><b>Show numbers on cards</b><br><small>Easier — players can call out card positions. Leave off for more challenge.</small></span>
+        <label class="field">
+          <span>Numbers on the cards, so players can call them out</span>
+          <select id="number-mode">
+            <option value="off">No numbers</option>
+            <option value="order">In order (1, 2, 3…) — easiest to find</option>
+            <option value="random">Scattered (31, 7, 18…) — players have to hunt</option>
+          </select>
         </label>
       </div>
 
